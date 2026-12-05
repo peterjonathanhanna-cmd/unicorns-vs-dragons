@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { addBoard } from './board.js';
+import { loadTemplates, placeStartingPieces, verifySetup } from './pieces.js';
 
 const shot = new URLSearchParams(location.search).has('genex-shot');
 
@@ -54,18 +55,17 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
+const templates = await loadTemplates(setProgress);
+pieces.push(...placeStartingPieces(scene, templates));
+setProgress(1, 'Ready');
+verifySetup(pieces, camera, controls);
+hideLoading();
+
 renderer.setAnimationLoop(() => {
   driftMotes(motes, performance.now() * 0.001);
   controls.update();
   renderer.render(scene, camera);
 });
-
-if (shot) {
-  setProgress(1, 'Ready');
-  hideLoading();
-} else {
-  await revealHall();
-}
 
 function addLights(scene) {
   scene.add(new THREE.HemisphereLight(0xc9c2e4, 0x3a2618, 0.55));
@@ -180,15 +180,12 @@ function setProgress(ratio, label) {
 function hideLoading() {
   const el = document.getElementById('loading');
   if (!el) return;
+  if (shot) {
+    el.remove();
+    return;
+  }
   el.classList.add('done');
   el.addEventListener('transitionend', () => el.remove(), { once: true });
 }
 
-async function revealHall() {
-  const steps = ['Lighting the hall', 'Laying the board', 'Ready'];
-  for (let i = 1; i <= steps.length; i += 1) {
-    setProgress(i / steps.length, steps[i - 1]);
-    await new Promise((resolve) => setTimeout(resolve, 140));
-  }
-  hideLoading();
-}
+
