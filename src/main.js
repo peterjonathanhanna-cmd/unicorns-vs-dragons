@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { addBoard } from './board.js';
 
 const shot = new URLSearchParams(location.search).has('genex-shot');
 
@@ -42,6 +43,7 @@ controls.update();
 addLights(scene);
 addEnvironment(renderer, scene);
 const motes = addHall(scene);
+addBoard(scene, renderer);
 
 const pieces = [];
 window.__chess = { scene, camera, pieces };
@@ -183,7 +185,7 @@ function hideLoading() {
 }
 
 async function revealHall() {
-  const steps = ['Lighting the hall', 'Warming the stones', 'Ready'];
+  const steps = ['Lighting the hall', 'Laying the board', 'Ready'];
   for (let i = 1; i <= steps.length; i += 1) {
     setProgress(i / steps.length, steps[i - 1]);
     await new Promise((resolve) => setTimeout(resolve, 140));
