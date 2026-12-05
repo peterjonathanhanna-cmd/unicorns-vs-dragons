@@ -13,17 +13,27 @@ const PINK = [0xf7a1c4, 0xe7d2ff, 0xf3d48a];
 const FIRE = [0xfff1c2, 0xffb15a, 0xff6a2a, 0xc2410c];
 
 export function createEffects(scene) {
-  const dots = makePool(scene, circleGeometry(0.045), additive(), DOTS);
+  const dots = makePool(scene, new THREE.SphereGeometry(0.055, 6, 5), additive(), DOTS);
   const stars = makePool(scene, starGeometry(), additive(), STARS);
-  const debris = makePool(scene, new THREE.BoxGeometry(0.07, 0.05, 0.06), chunkMaterial(), DEBRIS);
-  const smoke = makePool(scene, new THREE.SphereGeometry(0.12, 8, 6), smokeMaterial(), SMOKE);
-  const embers = makePool(scene, new THREE.SphereGeometry(0.05, 8, 6), additive(), EMBERS);
+  const debris = makePool(scene, new THREE.BoxGeometry(0.26, 0.18, 0.22), chunkMaterial(), DEBRIS);
+  const smoke = makePool(scene, new THREE.SphereGeometry(0.34, 8, 6), smokeMaterial(), SMOKE);
+  const embers = makePool(scene, new THREE.SphereGeometry(0.1, 8, 6), additive(), EMBERS);
   const pools = [dots, stars, debris, smoke, embers];
 
   const fireball = new THREE.Mesh(
-    new THREE.SphereGeometry(0.42, 22, 16),
+    new THREE.SphereGeometry(0.85, 24, 18),
     new THREE.MeshBasicMaterial({
-      color: 0xffc56a,
+      color: 0xffb04a,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  const core = new THREE.Mesh(
+    new THREE.SphereGeometry(0.42, 18, 14),
+    new THREE.MeshBasicMaterial({
+      color: 0xfff4c8,
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
@@ -31,8 +41,10 @@ export function createEffects(scene) {
     }),
   );
   fireball.visible = false;
+  core.visible = false;
   fireball.frustumCulled = false;
-  scene.add(fireball);
+  core.frustumCulled = false;
+  scene.add(fireball, core);
 
   const pinkLight = new THREE.PointLight(0xffc4de, 0, 4.5, 2);
   const fireLight = new THREE.PointLight(0xff7a18, 0, 6.5, 2);
@@ -71,19 +83,24 @@ export function createEffects(scene) {
 
   function burst(kind, origin) {
     if (kind === 'glitter') {
-      spray(slots.dot, 220, origin, glitterDot);
-      spray(slots.star, 70, origin, glitterStar);
+      spray(slots.dot, 250, origin, glitterDot);
+      spray(slots.star, 80, origin, glitterStar);
       flash(pinkLight, origin, 3.2);
       chime();
       return;
     }
+    origin.y += 0.2;
     spray(slots.debris, 36, origin, debrisChunk);
     spray(slots.smoke, 22, origin, smokePuff);
     spray(slots.ember, 30, origin, emberBit);
     fireball.position.copy(origin);
+    core.position.copy(origin);
     fireball.visible = true;
-    fireball.scale.setScalar(0.25);
+    core.visible = true;
+    fireball.scale.setScalar(1.15);
+    core.scale.setScalar(1);
     fireball.material.opacity = 1;
+    core.material.opacity = 1;
     flash(fireLight, origin, 8);
     shakeFrom = performance.now();
     shakeUntil = shakeFrom + 480;
@@ -117,10 +134,15 @@ export function createEffects(scene) {
     write(embers, slots.ember);
 
     if (fireball.visible) {
-      const grow = fireball.scale.x + dt * 3.4;
-      fireball.scale.setScalar(grow);
-      fireball.material.opacity = Math.max(0, fireball.material.opacity - dt * 1.7);
-      if (fireball.material.opacity <= 0.02) fireball.visible = false;
+      fireball.scale.setScalar(Math.min(2.5, fireball.scale.x + dt * 1.35));
+      core.scale.setScalar(Math.min(2.8, core.scale.x + dt * 2.1));
+      fireball.material.opacity = Math.max(0, fireball.material.opacity - dt * 0.48);
+      core.material.opacity = Math.max(0, core.material.opacity - dt * 0.7);
+      core.position.copy(fireball.position);
+      if (fireball.material.opacity <= 0.02) {
+        fireball.visible = false;
+        core.visible = false;
+      }
     }
     fadeLight(pinkLight, dt * 2.4);
     fadeLight(fireLight, dt * 3.2);
@@ -284,52 +306,57 @@ function spray(items, count, origin, init) {
 }
 
 function glitterDot(slot) {
-  launch(slot, 1.5, 2.4, 0.9, 2.2);
-  slot.gravity = 0.65;
-  slot.scale = 0.35 + Math.random() * 0.9;
+  launch(slot, 1.6, 2.3, 0.55, 1.7);
+  slot.gravity = 0.4;
+  slot.scale = 1.15 + Math.random() * 1.7;
   slot.twinkle = 1;
   slot.color.setHex(PINK[Math.floor(Math.random() * PINK.length)]);
 }
 
 function glitterStar(slot) {
-  launch(slot, 1.6, 2.5, 0.7, 1.8);
-  slot.gravity = 0.45;
-  slot.scale = 0.7 + Math.random() * 1.1;
+  launch(slot, 1.7, 2.4, 0.45, 1.5);
+  slot.gravity = 0.28;
+  slot.scale = 1.8 + Math.random() * 2.2;
   slot.twinkle = 1;
   slot.spinSpeed = 2 + Math.random() * 6;
   slot.color.setHex(PINK[Math.floor(Math.random() * PINK.length)]);
 }
 
 function debrisChunk(slot) {
-  launch(slot, 1.7, 2.4, 1.6, 4.2);
-  slot.vel.y += 1.2 + Math.random() * 2.4;
-  slot.gravity = 7.5;
-  slot.scale = 0.55 + Math.random() * 1.3;
-  slot.spinSpeed = 4 + Math.random() * 10;
+  launch(slot, 1.6, 2.3, 0.8, 1.8);
+  slot.vel.y += 2.0 + Math.random() * 2.2;
+  slot.gravity = 2.6;
+  slot.scale = 2.4 + Math.random() * 2.2;
+  slot.spinSpeed = 3 + Math.random() * 8;
   slot.color.setHex(FIRE[Math.floor(Math.random() * FIRE.length)]);
+  const spread = 0.12 + Math.random() * 0.22;
+  const angle = Math.random() * Math.PI * 2;
+  slot.pos.x += Math.cos(angle) * spread;
+  slot.pos.z += Math.sin(angle) * spread;
+  slot.pos.y += Math.random() * 0.18;
 }
 
 function smokePuff(slot) {
   slot.life = 1.8 + Math.random() * 0.7;
-  slot.pos.x += (Math.random() - 0.5) * 0.2;
-  slot.pos.z += (Math.random() - 0.5) * 0.2;
-  slot.vel.set((Math.random() - 0.5) * 0.25, 0.35 + Math.random() * 0.55, (Math.random() - 0.5) * 0.25);
-  slot.gravity = -0.15;
-  slot.drag = 0.4;
-  slot.scale = 0.5;
-  slot.grow = 1.6;
+  slot.pos.x += (Math.random() - 0.5) * 0.35;
+  slot.pos.z += (Math.random() - 0.5) * 0.35;
+  slot.vel.set((Math.random() - 0.5) * 0.3, 0.55 + Math.random() * 0.7, (Math.random() - 0.5) * 0.3);
+  slot.gravity = -0.2;
+  slot.drag = 0.35;
+  slot.scale = 1.8;
+  slot.grow = 1.05;
   slot.phase = Math.random() * Math.PI * 2;
   slot.twinkle = 0;
   slot.spinSpeed = 0.4;
   slot.axis.set(Math.random() - 0.5, 1, Math.random() - 0.5).normalize();
-  slot.color.setHex(0x3a342f);
+  slot.color.setHex(0x5a514c);
 }
 
 function emberBit(slot) {
-  launch(slot, 1.2, 2.0, 0.4, 2.6);
-  slot.vel.y += 0.8;
-  slot.gravity = 1.4;
-  slot.scale = 0.35 + Math.random() * 0.8;
+  launch(slot, 1.3, 2.1, 0.6, 2.2);
+  slot.vel.y += 1.1;
+  slot.gravity = 1.5;
+  slot.scale = 1.3 + Math.random() * 1.6;
   slot.twinkle = 0.4;
   slot.color.setHex(Math.random() > 0.5 ? 0xffe08a : 0xff7a2a);
 }
@@ -425,7 +452,7 @@ function chunkMaterial() {
   return new THREE.MeshStandardMaterial({
     color: 0xfff1d6,
     emissive: 0xff6a1a,
-    emissiveIntensity: 0.85,
+    emissiveIntensity: 1.5,
     roughness: 0.45,
     metalness: 0.05,
   });
@@ -435,7 +462,7 @@ function smokeMaterial() {
   return new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
-    opacity: 0.28,
+    opacity: 0.62,
     depthWrite: false,
   });
 }
@@ -448,7 +475,7 @@ function starGeometry() {
   const shape = new THREE.Shape();
   const points = 4;
   for (let i = 0; i < points * 2; i += 1) {
-    const radius = i % 2 === 0 ? 0.09 : 0.032;
+    const radius = i % 2 === 0 ? 0.16 : 0.055;
     const angle = (i / (points * 2)) * Math.PI * 2 - Math.PI / 2;
     const x = Math.cos(angle) * radius;
     const y = Math.sin(angle) * radius;
