@@ -71,24 +71,24 @@ export async function loadTemplates(onProgress) {
 
 export function placeStartingPieces(scene, templates) {
   const pieces = [];
-  const add = (type, side, file, rank) => {
-    const mesh = templates[`${side}:${type}`].clone(true);
-    const { x, z } = squareCenter(file, rank);
-    const square = `${FILES[file]}${rank + 1}`;
-    mesh.position.set(x, BOARD_SURFACE, z);
-    mesh.rotation.y = side === 'white' ? Math.PI : 0;
-    mesh.userData = { type, side, file, rank, square };
-    scene.add(mesh);
-    pieces.push({ type, side, file, rank, square, mesh });
-  };
-
   for (let file = 0; file < 8; file += 1) {
-    add(BACK_RANK[file], 'white', file, 0);
-    add('pawn', 'white', file, 1);
-    add('pawn', 'black', file, 6);
-    add(BACK_RANK[file], 'black', file, 7);
+    pieces.push(spawnPiece(scene, templates, BACK_RANK[file], 'white', file, 0));
+    pieces.push(spawnPiece(scene, templates, 'pawn', 'white', file, 1));
+    pieces.push(spawnPiece(scene, templates, 'pawn', 'black', file, 6));
+    pieces.push(spawnPiece(scene, templates, BACK_RANK[file], 'black', file, 7));
   }
   return pieces;
+}
+
+export function spawnPiece(scene, templates, type, side, file, rank) {
+  const mesh = templates[`${side}:${type}`].clone(true);
+  const { x, z } = squareCenter(file, rank);
+  const square = `${FILES[file]}${rank + 1}`;
+  mesh.position.set(x, BOARD_SURFACE, z);
+  mesh.rotation.y = side === 'white' ? Math.PI : 0;
+  mesh.userData = { type, side, file, rank, square };
+  scene.add(mesh);
+  return { type, side, file, rank, square, mesh };
 }
 
 export function verifySetup(pieces, camera, controls) {
