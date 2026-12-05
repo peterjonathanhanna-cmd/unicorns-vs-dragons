@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { addBoard } from './board.js';
 import { loadTemplates, placeStartingPieces, verifySetup } from './pieces.js';
-import { attachPlay, tickPlay } from './play.js';
+import { attachPlay, finishFrame, prepareFrame, refit, tickPlay } from './play.js';
 
 const shot = new URLSearchParams(location.search).has('genex-shot');
 
@@ -50,11 +50,8 @@ addBoard(scene, renderer);
 const pieces = [];
 window.__chess = { scene, camera, pieces };
 
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-});
+layout();
+window.addEventListener('resize', layout);
 
 const templates = await loadTemplates(setProgress);
 pieces.push(...placeStartingPieces(scene, templates));
@@ -63,6 +60,7 @@ verifySetup(pieces, camera, controls);
 window.__chess = attachPlay({
   scene,
   camera,
+  controls,
   dom: renderer.domElement,
   pieces,
   templates,
@@ -72,8 +70,10 @@ hideLoading();
 renderer.setAnimationLoop(() => {
   const now = performance.now();
   driftMotes(motes, now * 0.001);
-  tickPlay(now);
+  prepareFrame(camera);
   controls.update();
+  tickPlay(now);
+  finishFrame(camera, now);
   renderer.render(scene, camera);
 });
 
@@ -178,6 +178,22 @@ function driftMotes(motes, time) {
     attr.setY(i, base[i * 3 + 1] + Math.sin(time * 0.35 + i) * 0.08);
   }
   attr.needsUpdate = true;
+}
+
+function layout() {
+  const panel = document.getElementById('panel');
+  const narrow = window.innerWidth < 760;
+  const barW = !narrow && panel ? panel.offsetWidth : 0;
+  const barH = narrow && panel ? panel.offsetHeight : 0;
+  const width = Math.max(1, window.innerWidth - barW);
+  const height = Math.max(1, window.innerHeight - barH);
+  camera.aspect = width / height;
+  camera.updateProjectionMatrix();
+  renderer.setSize(width, height);
+  renderer.domElement.style.position = 'absolute';
+  renderer.domElement.style.left = '0';
+  renderer.domElement.style.top = '0';
+  refit();
 }
 
 function setProgress(ratio, label) {

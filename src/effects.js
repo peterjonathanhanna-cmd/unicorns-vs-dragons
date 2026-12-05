@@ -1,0 +1,460 @@
+import * as THREE from 'three';
+
+// Pooled instanced bursts. Glitter when a unicorn takes a dragon,
+// an explosion when a dragon takes a unicorn. Sounds are synthesized.
+
+const DOTS = 260;
+const STARS = 90;
+const DEBRIS = 42;
+const SMOKE = 28;
+const EMBERS = 36;
+
+const PINK = [0xf7a1c4, 0xe7d2ff, 0xf3d48a];
+const FIRE = [0xfff1c2, 0xffb15a, 0xff6a2a, 0xc2410c];
+
+export function createEffects(scene) {
+  const dots = makePool(scene, circleGeometry(0.045), additive(), DOTS);
+  const stars = makePool(scene, starGeometry(), additive(), STARS);
+  const debris = makePool(scene, new THREE.BoxGeometry(0.07, 0.05, 0.06), chunkMaterial(), DEBRIS);
+  const smoke = makePool(scene, new THREE.SphereGeometry(0.12, 8, 6), smokeMaterial(), SMOKE);
+  const embers = makePool(scene, new THREE.SphereGeometry(0.05, 8, 6), additive(), EMBERS);
+  const pools = [dots, stars, debris, smoke, embers];
+
+  const fireball = new THREE.Mesh(
+    new THREE.SphereGeometry(0.42, 22, 16),
+    new THREE.MeshBasicMaterial({
+      color: 0xffc56a,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  fireball.visible = false;
+  fireball.frustumCulled = false;
+  scene.add(fireball);
+
+  const pinkLight = new THREE.PointLight(0xffc4de, 0, 4.5, 2);
+  const fireLight = new THREE.PointLight(0xff7a18, 0, 6.5, 2);
+  pinkLight.visible = false;
+  fireLight.visible = false;
+  scene.add(pinkLight, fireLight);
+
+  const slots = {
+    dot: fill(DOTS),
+    star: fill(STARS),
+    debris: fill(DEBRIS),
+    smoke: fill(SMOKE),
+    ember: fill(EMBERS),
+  };
+  const squashes = [];
+  let lastTime = 0;
+  let shakeUntil = 0;
+  let shakeFrom = 0;
+  let heldCamera = null;
+  let muted = false;
+  let audio = null;
+  let last = null;
+
+  function play(kind, position, mesh) {
+    if (kind !== 'glitter' && kind !== 'explosion') return false;
+    last = kind;
+    const origin = position.clone();
+    origin.y += 0.36;
+    if (mesh) {
+      squashes.push({ mesh, kind, origin: origin.clone(), age: 0, life: 0.16 });
+    } else {
+      burst(kind, origin);
+    }
+    return true;
+  }
+
+  function burst(kind, origin) {
+    if (kind === 'glitter') {
+      spray(slots.dot, 220, origin, glitterDot);
+      spray(slots.star, 70, origin, glitterStar);
+      flash(pinkLight, origin, 3.2);
+      chime();
+      return;
+    }
+    spray(slots.debris, 36, origin, debrisChunk);
+    spray(slots.smoke, 22, origin, smokePuff);
+    spray(slots.ember, 30, origin, emberBit);
+    fireball.position.copy(origin);
+    fireball.visible = true;
+    fireball.scale.setScalar(0.25);
+    fireball.material.opacity = 1;
+    flash(fireLight, origin, 8);
+    shakeFrom = performance.now();
+    shakeUntil = shakeFrom + 480;
+    boom();
+  }
+
+  function tick(now) {
+    const dt = lastTime ? Math.min(0.05, (now - lastTime) / 1000) : 0.016;
+    lastTime = now;
+    for (let i = squashes.length - 1; i >= 0; i -= 1) {
+      const item = squashes[i];
+      item.age += dt;
+      const t = Math.min(1, item.age / item.life);
+      const mesh = item.mesh;
+      mesh.scale.set(1 + t * 0.45, Math.max(0.05, 1 - t * 0.92), 1 + t * 0.45);
+      if (t < 1) continue;
+      scene.remove(mesh);
+      squashes.splice(i, 1);
+      burst(item.kind, item.origin);
+    }
+
+    step(slots.dot, dt, now, false);
+    step(slots.star, dt, now, false);
+    step(slots.debris, dt, now, true);
+    step(slots.smoke, dt, now, false);
+    step(slots.ember, dt, now, false);
+    write(dots, slots.dot);
+    write(stars, slots.star);
+    write(debris, slots.debris);
+    write(smoke, slots.smoke);
+    write(embers, slots.ember);
+
+    if (fireball.visible) {
+      const grow = fireball.scale.x + dt * 3.4;
+      fireball.scale.setScalar(grow);
+      fireball.material.opacity = Math.max(0, fireball.material.opacity - dt * 1.7);
+      if (fireball.material.opacity <= 0.02) fireball.visible = false;
+    }
+    fadeLight(pinkLight, dt * 2.4);
+    fadeLight(fireLight, dt * 3.2);
+  }
+
+  function restoreCamera(camera) {
+    if (!heldCamera) return;
+    camera.position.copy(heldCamera);
+    heldCamera = null;
+  }
+
+  function shakeCamera(camera, now) {
+    if (now > shakeUntil) return;
+    const fade = (shakeUntil - now) / (shakeUntil - shakeFrom);
+    const amp = 0.09 * fade * fade;
+    heldCamera = camera.position.clone();
+    camera.position.x += (Math.random() - 0.5) * amp;
+    camera.position.y += (Math.random() - 0.5) * amp * 0.65;
+  }
+
+  function unlock() {
+    if (!audio) {
+      const Context = window.AudioContext || window.webkitAudioContext;
+      if (!Context) return;
+      audio = new Context();
+    }
+    if (audio.state === 'suspended') audio.resume();
+  }
+
+  function setMuted(next) {
+    muted = next;
+  }
+
+  return {
+    play,
+    tick,
+    restoreCamera,
+    shakeCamera,
+    unlock,
+    setMuted,
+    get last() {
+      return last;
+    },
+  };
+
+  function chime() {
+    if (muted || !audio) return;
+    const t = audio.currentTime;
+    noiseBurst(t, 0.07, 1800, 0.22);
+    [880, 1318, 1760].forEach((freq, index) => {
+      tone(freq, t + 0.04 + index * 0.07, 0.32, 0.11, 'sine');
+    });
+  }
+
+  function boom() {
+    if (muted || !audio) return;
+    const t = audio.currentTime;
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(150, t);
+    osc.frequency.exponentialRampToValueAtTime(38, t + 0.55);
+    gain.gain.setValueAtTime(0.55, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.6);
+    osc.connect(gain);
+    gain.connect(audio.destination);
+    osc.start(t);
+    osc.stop(t + 0.62);
+    noiseBurst(t, 0.28, 400, 0.35);
+  }
+
+  function tone(freq, when, length, volume, type) {
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    osc.type = type;
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.0001, when);
+    gain.gain.exponentialRampToValueAtTime(volume, when + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, when + length);
+    osc.connect(gain);
+    gain.connect(audio.destination);
+    osc.start(when);
+    osc.stop(when + length + 0.02);
+  }
+
+  function noiseBurst(when, length, frequency, volume) {
+    const rate = audio.sampleRate;
+    const count = Math.floor(rate * length);
+    const buffer = audio.createBuffer(1, count, rate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < count; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / count);
+    const source = audio.createBufferSource();
+    source.buffer = buffer;
+    const filter = audio.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = frequency;
+    const gain = audio.createGain();
+    gain.gain.setValueAtTime(volume, when);
+    gain.gain.exponentialRampToValueAtTime(0.001, when + length);
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(audio.destination);
+    source.start(when);
+  }
+}
+
+function makePool(scene, geometry, material, count) {
+  const mesh = new THREE.InstancedMesh(geometry, material, count);
+  mesh.count = 0;
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 3;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  const hidden = new THREE.Object3D();
+  hidden.scale.setScalar(0.0001);
+  hidden.updateMatrix();
+  const color = new THREE.Color(1, 1, 1);
+  for (let i = 0; i < count; i += 1) {
+    mesh.setMatrixAt(i, hidden.matrix);
+    mesh.setColorAt(i, color);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  scene.add(mesh);
+  return mesh;
+}
+
+function fill(count) {
+  const items = [];
+  for (let i = 0; i < count; i += 1) {
+    items.push({
+      alive: false,
+      age: 0,
+      life: 1,
+      pos: new THREE.Vector3(),
+      vel: new THREE.Vector3(),
+      spin: new THREE.Quaternion(),
+      axis: new THREE.Vector3(1, 0, 0),
+      spinSpeed: 0,
+      scale: 1,
+      grow: 0,
+      gravity: 0,
+      drag: 0,
+      color: new THREE.Color(),
+      phase: 0,
+      twinkle: 0,
+    });
+  }
+  return items;
+}
+
+function spray(items, count, origin, init) {
+  let left = count;
+  for (const slot of items) {
+    if (slot.alive) continue;
+    slot.alive = true;
+    slot.age = 0;
+    slot.pos.copy(origin);
+    init(slot);
+    left -= 1;
+    if (left <= 0) break;
+  }
+}
+
+function glitterDot(slot) {
+  launch(slot, 1.5, 2.4, 0.9, 2.2);
+  slot.gravity = 0.65;
+  slot.scale = 0.35 + Math.random() * 0.9;
+  slot.twinkle = 1;
+  slot.color.setHex(PINK[Math.floor(Math.random() * PINK.length)]);
+}
+
+function glitterStar(slot) {
+  launch(slot, 1.6, 2.5, 0.7, 1.8);
+  slot.gravity = 0.45;
+  slot.scale = 0.7 + Math.random() * 1.1;
+  slot.twinkle = 1;
+  slot.spinSpeed = 2 + Math.random() * 6;
+  slot.color.setHex(PINK[Math.floor(Math.random() * PINK.length)]);
+}
+
+function debrisChunk(slot) {
+  launch(slot, 1.7, 2.4, 1.6, 4.2);
+  slot.vel.y += 1.2 + Math.random() * 2.4;
+  slot.gravity = 7.5;
+  slot.scale = 0.55 + Math.random() * 1.3;
+  slot.spinSpeed = 4 + Math.random() * 10;
+  slot.color.setHex(FIRE[Math.floor(Math.random() * FIRE.length)]);
+}
+
+function smokePuff(slot) {
+  slot.life = 1.8 + Math.random() * 0.7;
+  slot.pos.x += (Math.random() - 0.5) * 0.2;
+  slot.pos.z += (Math.random() - 0.5) * 0.2;
+  slot.vel.set((Math.random() - 0.5) * 0.25, 0.35 + Math.random() * 0.55, (Math.random() - 0.5) * 0.25);
+  slot.gravity = -0.15;
+  slot.drag = 0.4;
+  slot.scale = 0.5;
+  slot.grow = 1.6;
+  slot.phase = Math.random() * Math.PI * 2;
+  slot.twinkle = 0;
+  slot.spinSpeed = 0.4;
+  slot.axis.set(Math.random() - 0.5, 1, Math.random() - 0.5).normalize();
+  slot.color.setHex(0x3a342f);
+}
+
+function emberBit(slot) {
+  launch(slot, 1.2, 2.0, 0.4, 2.6);
+  slot.vel.y += 0.8;
+  slot.gravity = 1.4;
+  slot.scale = 0.35 + Math.random() * 0.8;
+  slot.twinkle = 0.4;
+  slot.color.setHex(Math.random() > 0.5 ? 0xffe08a : 0xff7a2a);
+}
+
+function launch(slot, minLife, maxLife, minSpeed, maxSpeed) {
+  slot.life = minLife + Math.random() * (maxLife - minLife);
+  const speed = minSpeed + Math.random() * (maxSpeed - minSpeed);
+  const theta = Math.random() * Math.PI * 2;
+  const lift = 0.25 + Math.random() * 0.9;
+  slot.vel.set(Math.cos(theta) * speed, lift + Math.random() * speed * 0.35, Math.sin(theta) * speed);
+  slot.gravity = 0.8;
+  slot.drag = 0.55;
+  slot.grow = 0;
+  slot.phase = Math.random() * Math.PI * 2;
+  slot.spinSpeed = Math.random() * 2;
+  slot.axis.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+  slot.spin.identity();
+}
+
+function step(items, dt, now, tumble) {
+  const spin = step._q || (step._q = new THREE.Quaternion());
+  for (const slot of items) {
+    if (!slot.alive) continue;
+    slot.age += dt;
+    if (slot.age >= slot.life) {
+      slot.alive = false;
+      continue;
+    }
+    slot.vel.y -= slot.gravity * dt;
+    const drift = Math.sin(now * 0.003 + slot.phase) * 0.15;
+    slot.vel.x += drift * dt;
+    slot.pos.addScaledVector(slot.vel, dt);
+    slot.vel.multiplyScalar(Math.max(0, 1 - slot.drag * dt));
+    if (tumble || slot.spinSpeed) {
+      spin.setFromAxisAngle(slot.axis, slot.spinSpeed * dt);
+      slot.spin.multiply(spin);
+    }
+  }
+}
+
+function write(mesh, items) {
+  const dummy = write._o || (write._o = new THREE.Object3D());
+  const color = write._c || (write._c = new THREE.Color());
+  let draw = 0;
+  for (const slot of items) {
+    if (!slot.alive) continue;
+    const fade = 1 - slot.age / slot.life;
+    const twinkle = slot.twinkle
+      ? 0.45 + 0.55 * Math.abs(Math.sin(slot.phase + slot.age * 18))
+      : 1;
+    const size = slot.scale * (slot.grow ? 1 + slot.age * slot.grow : 1) * (0.35 + 0.65 * fade) * twinkle;
+    dummy.position.copy(slot.pos);
+    dummy.quaternion.copy(slot.spin);
+    dummy.scale.setScalar(Math.max(0.001, size));
+    dummy.updateMatrix();
+    mesh.setMatrixAt(draw, dummy.matrix);
+    color.copy(slot.color).multiplyScalar(0.4 + 0.6 * fade * twinkle);
+    mesh.setColorAt(draw, color);
+    draw += 1;
+  }
+  mesh.count = draw;
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+}
+
+function flash(light, origin, intensity) {
+  light.position.copy(origin);
+  light.intensity = intensity;
+  light.visible = true;
+}
+
+function fadeLight(light, amount) {
+  if (!light.visible) return;
+  light.intensity = Math.max(0, light.intensity - amount);
+  if (light.intensity <= 0.05) {
+    light.intensity = 0;
+    light.visible = false;
+  }
+}
+
+function additive() {
+  return new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+}
+
+function chunkMaterial() {
+  return new THREE.MeshStandardMaterial({
+    color: 0xfff1d6,
+    emissive: 0xff6a1a,
+    emissiveIntensity: 0.85,
+    roughness: 0.45,
+    metalness: 0.05,
+  });
+}
+
+function smokeMaterial() {
+  return new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.28,
+    depthWrite: false,
+  });
+}
+
+function circleGeometry(radius) {
+  return new THREE.CircleGeometry(radius, 12);
+}
+
+function starGeometry() {
+  const shape = new THREE.Shape();
+  const points = 4;
+  for (let i = 0; i < points * 2; i += 1) {
+    const radius = i % 2 === 0 ? 0.09 : 0.032;
+    const angle = (i / (points * 2)) * Math.PI * 2 - Math.PI / 2;
+    const x = Math.cos(angle) * radius;
+    const y = Math.sin(angle) * radius;
+    if (i === 0) shape.moveTo(x, y);
+    else shape.lineTo(x, y);
+  }
+  shape.closePath();
+  return new THREE.ShapeGeometry(shape);
+}

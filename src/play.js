@@ -1,30 +1,50 @@
 import * as THREE from 'three';
 import { BOARD_SURFACE, squareCenter } from './board.js';
+import { createEffects } from './effects.js';
 import { spawnPiece } from './pieces.js';
 import {
   applyAlg,
   createState,
   drawReason,
   legalAlgebraic,
+  legalMoves as allLegal,
   sqToAlg,
   status,
   toFen,
+  unmake,
 } from './rules.js';
 
 const FILES = 'abcdefgh';
 const PROMO = { q: 'queen', r: 'rook', b: 'bishop', n: 'knight' };
+const LETTER = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
 const ARC_MS = 420;
 const ARC_HEIGHT = 0.42;
 
 let tick = () => {};
+let restoreCamera = () => {};
+let shakeCamera = () => {};
+let fitView = () => {};
+
+export function refit() {
+  fitView();
+}
 
 export function tickPlay(now) {
   tick(now);
 }
 
-export function attachPlay({ scene, camera, dom, pieces, templates }) {
-  const game = createState();
+export function prepareFrame(camera) {
+  restoreCamera(camera);
+}
+
+export function finishFrame(camera, now) {
+  shakeCamera(camera, now);
+}
+
+export function attachPlay({ scene, camera, controls, dom, pieces, templates }) {
+  let game = createState();
   const history = [];
+  const plies = [];
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
   const boardPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -BOARD_SURFACE);
@@ -32,6 +52,10 @@ export function attachPlay({ scene, camera, dom, pieces, templates }) {
   const markerRoot = new THREE.Group();
   markerRoot.name = 'move-markers';
   scene.add(markerRoot);
+
+  const effects = createEffects(scene);
+  restoreCamera = effects.restoreCamera;
+  shakeCamera = (cam, now) => effects.shakeCamera(cam, now);
 
   const quietMat = new THREE.MeshBasicMaterial({
     color: 0xffe2a8,
@@ -54,6 +78,8 @@ export function attachPlay({ scene, camera, dom, pieces, templates }) {
 
   const worker = new Worker(new URL('./ai.worker.js', import.meta.url), { type: 'module' });
   let requestId = 0;
+  let epoch = 0;
+  let mode = 'unicorns';
   let selected = null;
   let busy = false;
   let thinking = false;
@@ -61,6 +87,23 @@ export function attachPlay({ scene, camera, dom, pieces, templates }) {
   let pointerDown = null;
   let promoFrom = null;
   let promoTo = null;
+  let muted = false;
+
+  const api = {
+    scene,
+    camera,
+    pieces,
+    state,
+    move,
+    undo,
+    newGame,
+    setMode,
+    effect,
+    lastEffect: null,
+    legalMoves(square) {
+      return legalAlgebraic(game, square);
+    },
+  };
 
   worker.onmessage = (event) => onAi(event.data || {});
   worker.onerror = (event) => {
@@ -69,6 +112,8 @@ export function attachPlay({ scene, camera, dom, pieces, templates }) {
     busy = false;
     refresh();
   };
+
+  window.addEventListener('pointerdown', () => effects.unlock(), { capture: true });
 
   dom.addEventListener('pointerdown', (event) => {
     if (event.button !== 0) return;
@@ -96,24 +141,36 @@ export function attachPlay({ scene, camera, dom, pieces, templates }) {
     });
   }
 
+  bind('new-game', () => newGame());
+  bind('undo', () => undo());
+  bind('mute', () => {
+    muted = !muted;
+    effects.setMuted(muted);
+    const button = document.getElementById('mute');
+    if (!button) return;
+    button.textContent = muted ? 'Muted' : 'Sound';
+    button.setAttribute('aria-pressed', String(muted));
+  });
+  const modes = document.getElementById('modes');
+  if (modes) {
+    modes.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-mode]');
+      if (!button) return;
+      setMode(button.dataset.mode);
+    });
+  }
+
   tick = (now) => {
     const wave = 1 + Math.sin(now * 0.006) * 0.08;
     for (const child of markerRoot.children) child.scale.setScalar(wave);
+    effects.tick(now);
     if (anim) anim(now);
   };
 
+  fitView = aimCamera;
+  aimCamera();
   refresh();
-
-  return {
-    scene,
-    camera,
-    pieces,
-    state,
-    move,
-    legalMoves(square) {
-      return legalAlgebraic(game, square);
-    },
-  };
+  return api;
 
   function state() {
     return {
@@ -124,26 +181,90 @@ export function attachPlay({ scene, camera, dom, pieces, templates }) {
     };
   }
 
+  function effect(type) {
+    const center = squareCenter(4, 3);
+    const position = new THREE.Vector3(center.x, BOARD_SURFACE, center.z);
+    const ok = effects.play(type, position, null);
+    if (ok) api.lastEffect = effects.last;
+    return ok;
+  }
+
+  function setMode(next) {
+    if (next !== 'unicorns' && next !== 'dragons' && next !== 'two') return false;
+    if (next === mode) return true;
+    mode = next;
+    newGame();
+    return true;
+  }
+
+  function newGame() {
+    requestId += 1;
+    epoch += 1;
+    thinking = false;
+    busy = false;
+    anim = null;
+    selected = null;
+    plies.length = 0;
+    history.length = 0;
+    clearMarkers();
+    hidePromo();
+    game = createState();
+    rebuildPieces();
+    aimCamera();
+    refresh();
+    if (aiTurn()) askAi();
+  }
+
+  function undo() {
+    if (!plies.length) return false;
+    if (busy && !thinking) return false;
+    if (thinking) {
+      requestId += 1;
+      thinking = false;
+      busy = false;
+    }
+    epoch += 1;
+    anim = null;
+    clearMarkers();
+    hidePromo();
+    selected = null;
+    const human = mode === 'dragons' ? 'b' : 'w';
+    let count = 1;
+    if (mode !== 'two' && game.turn === human && plies.length >= 2) count = 2;
+    for (let i = 0; i < count; i += 1) {
+      unmake(game, plies.pop());
+      history.pop();
+    }
+    rebuildPieces();
+    busy = false;
+    refresh();
+    return true;
+  }
+
   function move(from, to, promo) {
     if (busy) return false;
     const ended = status(game);
     if (ended === 'checkmate' || ended === 'stalemate' || ended === 'draw') return false;
+    const options = allLegal(game);
     const result = applyAlg(game, from, to, promo);
     if (!result || result.needsPromo) return false;
 
-    history.push({ from, to, promo: result.promo || null });
+    const san = toSan(options, result, status(game));
+    history.push({ from, to, promo: result.promo || null, san });
+    plies.push(result);
     clearMarkers();
     hidePromo();
     selected = null;
     busy = true;
-    const whiteMoved = result.moved === result.moved.toUpperCase();
+    const token = epoch;
     refresh();
     anim = startArc(result, () => {
+      if (token !== epoch) return;
       anim = null;
       settle(result);
       busy = false;
       refresh();
-      if (whiteMoved && game.turn === 'b' && ongoing()) askAi();
+      if (aiTurn()) askAi();
     });
     return true;
   }
@@ -167,7 +288,7 @@ export function attachPlay({ scene, camera, dom, pieces, templates }) {
     busy = false;
     if (data.error) console.error(data.error);
     const chosen = data.move;
-    if (!chosen) {
+    if (!chosen || !aiTurn()) {
       refresh();
       return;
     }
@@ -176,9 +297,8 @@ export function attachPlay({ scene, camera, dom, pieces, templates }) {
   }
 
   function onBoardClick(event) {
-    if (busy) return;
+    if (busy || !humanTurn()) return;
     hidePromo();
-    if (game.turn !== 'w' || !ongoing()) return;
 
     const piece = pieceUnderPointer(event);
     const square = piece
@@ -200,12 +320,25 @@ export function attachPlay({ scene, camera, dom, pieces, templates }) {
       }
     }
 
-    if (piece && piece.side === 'white') {
+    const side = game.turn === 'w' ? 'white' : 'black';
+    if (piece && piece.side === side) {
       showMoves(piece);
       return;
     }
     selected = null;
     clearMarkers();
+  }
+
+  function humanTurn() {
+    if (!ongoing()) return false;
+    if (mode === 'two') return true;
+    if (mode === 'unicorns') return game.turn === 'w';
+    return game.turn === 'b';
+  }
+
+  function aiTurn() {
+    if (mode === 'two' || !ongoing()) return false;
+    return !humanTurn();
   }
 
   function showMoves(piece) {
@@ -258,7 +391,13 @@ export function attachPlay({ scene, camera, dom, pieces, templates }) {
     const mover = pieceOn(sqToAlg(result.from));
     if (result.captured) {
       const victim = pieceOn(sqToAlg(result.captureSq));
-      if (victim) drop(victim);
+      if (victim) {
+        const kind = victim.side === 'black' ? 'glitter' : 'explosion';
+        const at = victim.mesh.position.clone();
+        const index = pieces.indexOf(victim);
+        if (index >= 0) pieces.splice(index, 1);
+        if (effects.play(kind, at, victim.mesh)) api.lastEffect = kind;
+      }
     }
     if (result.rookFrom != null) remember(pieceOn(sqToAlg(result.rookFrom)), result.rookTo);
     if (result.promo) {
@@ -287,6 +426,16 @@ export function attachPlay({ scene, camera, dom, pieces, templates }) {
     scene.remove(piece.mesh);
     const index = pieces.indexOf(piece);
     if (index >= 0) pieces.splice(index, 1);
+  }
+
+  function rebuildPieces() {
+    while (pieces.length) scene.remove(pieces.pop().mesh);
+    for (let index = 0; index < 64; index += 1) {
+      const code = game.board[index];
+      if (!code) continue;
+      const side = code === code.toUpperCase() ? 'white' : 'black';
+      pieces.push(spawnPiece(scene, templates, LETTER[code.toLowerCase()], side, index & 7, index >> 3));
+    }
   }
 
   function pieceOn(square) {
@@ -335,6 +484,16 @@ export function attachPlay({ scene, camera, dom, pieces, templates }) {
     raycaster.setFromCamera(pointer, camera);
   }
 
+  function aimCamera() {
+    // Vertical fov stays 40. A narrower canvas (the panel takes the side)
+    // sees less width, so step back until the frame fits. Wide windows stay close.
+    const distance = Math.min(15.5, Math.max(9.6, 13.8 / Math.max(camera.aspect, 0.75)));
+    const z = mode === 'dragons' ? -distance : distance;
+    camera.position.set(0, 7.6 * (distance / 9.6), z);
+    controls.target.set(0, 0.15, 0);
+    controls.update();
+  }
+
   function clearMarkers() {
     while (markerRoot.children.length) markerRoot.remove(markerRoot.children[0]);
   }
@@ -352,18 +511,101 @@ export function attachPlay({ scene, camera, dom, pieces, templates }) {
   }
 
   function refresh() {
-    const el = document.getElementById('status-line');
-    if (el) el.textContent = label();
+    paintPanel();
   }
 
-  function label() {
+  function paintPanel() {
     const kind = status(game);
-    const side = game.turn === 'w' ? 'Unicorns' : 'Dragons';
-    if (kind === 'checkmate') return game.turn === 'w' ? 'Checkmate — dragons win' : 'Checkmate — unicorns win';
-    if (kind === 'stalemate') return 'Stalemate';
-    if (kind === 'draw') return drawReason(game) === 'fifty' ? 'Draw — fifty moves' : 'Draw — repetition';
-    if (thinking) return 'Dragons are choosing';
-    if (kind === 'check') return `Check — ${side} to move`;
-    return `${side} to move`;
+    const turnName = game.turn === 'w' ? 'Unicorns' : 'Dragons';
+    let bannerText = '';
+    if (kind === 'check') bannerText = 'Check';
+    else if (kind === 'checkmate') bannerText = game.turn === 'w' ? 'Checkmate — dragons win' : 'Checkmate — unicorns win';
+    else if (kind === 'stalemate') bannerText = 'Stalemate';
+    else if (kind === 'draw') bannerText = drawReason(game) === 'fifty' ? 'Draw — fifty moves' : 'Draw — repetition';
+
+    const turnEl = document.getElementById('turn-line');
+    const banner = document.getElementById('banner');
+    const think = document.getElementById('thinking');
+    const legacy = document.getElementById('status-line');
+    if (turnEl) {
+      turnEl.textContent = bannerText && kind !== 'check'
+        ? bannerText
+        : `${turnName} to move`;
+    }
+    if (banner) {
+      banner.hidden = !bannerText;
+      banner.textContent = bannerText;
+      banner.dataset.kind = kind;
+    }
+    if (think) think.hidden = !thinking;
+    if (legacy) legacy.textContent = turnEl ? turnEl.textContent : '';
+
+    const list = document.getElementById('moves');
+    if (list) {
+      list.replaceChildren();
+      if (!history.length) {
+        const empty = document.createElement('p');
+        empty.className = 'empty';
+        empty.textContent = 'No moves yet';
+        list.append(empty);
+      } else {
+        for (let i = 0; i < history.length; i += 2) {
+          const row = document.createElement('div');
+          row.className = 'move-row';
+          const num = document.createElement('span');
+          num.textContent = `${i / 2 + 1}.`;
+          const white = document.createElement('span');
+          white.textContent = history[i].san;
+          const black = document.createElement('span');
+          black.textContent = history[i + 1] ? history[i + 1].san : '';
+          row.append(num, white, black);
+          list.append(row);
+        }
+      }
+    }
+
+    const undoBtn = document.getElementById('undo');
+    if (undoBtn) undoBtn.disabled = plies.length === 0 || (busy && !thinking);
+    for (const button of document.querySelectorAll('#modes button')) {
+      button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+    }
   }
+}
+
+function bind(id, fn) {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener('click', fn);
+}
+
+function toSan(options, move, kind) {
+  let text;
+  if (move.rookFrom != null) {
+    text = (move.to & 7) > (move.from & 7) ? 'O-O' : 'O-O-O';
+  } else {
+    const piece = move.moved.toUpperCase();
+    const dest = sqToAlg(move.to);
+    const capture = move.captured ? 'x' : '';
+    if (piece === 'P') {
+      text = (capture ? `${FILES[move.from & 7]}x` : '') + dest;
+    } else {
+      const rivals = options.filter((item) => (
+        item !== move && item.moved === move.moved && item.to === move.to
+      ));
+      let dis = '';
+      if (rivals.length) {
+        const file = move.from & 7;
+        const rank = move.from >> 3;
+        const fileClash = rivals.some((item) => (item.from & 7) === file);
+        const rankClash = rivals.some((item) => (item.from >> 3) === rank);
+        if (!fileClash) dis = FILES[file];
+        else if (!rankClash) dis = String(rank + 1);
+        else dis = FILES[file] + (rank + 1);
+      }
+      text = piece + dis + capture + dest;
+    }
+    if (move.promo) text += `=${move.promo.toUpperCase()}`;
+  }
+  if (kind === 'checkmate') text += '#';
+  else if (kind === 'check') text += '+';
+  return text;
 }
