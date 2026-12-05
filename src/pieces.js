@@ -4,7 +4,7 @@ import { MODEL_YAW, PIECE_MODELS, PIECE_TYPES, TARGET_HEIGHT } from './config.js
 
 const FILES = 'abcdefgh';
 const BACK_RANK = ['rook', 'knight', 'bishop', 'queen', 'king', 'bishop', 'knight', 'rook'];
-const MAX_FOOTPRINT = 0.74;
+const MAX_FOOTPRINT = 0.9;
 
 const BUILDERS = {
   white: {
@@ -48,10 +48,12 @@ export async function loadTemplates(onProgress) {
       : (job.side === 'white' ? 'Shaping unicorns' : 'Shaping dragons');
     onProgress(done / jobs.length, label);
     let built;
+    let fromGlb = false;
     if (job.url) {
       try {
         const root = await loadModel(job.url);
         built = prepareModel(root);
+        fromGlb = true;
       } catch (error) {
         console.error(error);
         built = BUILDERS[job.side][job.type](materials[job.side]);
@@ -62,7 +64,9 @@ export async function loadTemplates(onProgress) {
         await new Promise((resolve) => requestAnimationFrame(resolve));
       }
     }
-    templates[`${job.side}:${job.type}`] = fitPiece(built, job.type);
+    const fitted = fitPiece(built, job.type);
+    if (fromGlb) fitted.userData.model = 'glb';
+    templates[`${job.side}:${job.type}`] = fitted;
     done += 1;
     onProgress(done / jobs.length, label);
   }
@@ -86,7 +90,7 @@ export function spawnPiece(scene, templates, type, side, file, rank) {
   const square = `${FILES[file]}${rank + 1}`;
   mesh.position.set(x, BOARD_SURFACE, z);
   mesh.rotation.y = side === 'white' ? Math.PI : 0;
-  mesh.userData = { type, side, file, rank, square };
+  mesh.userData = { type, side, file, rank, square, model: mesh.userData.model || 'procedural' };
   scene.add(mesh);
   return { type, side, file, rank, square, mesh };
 }

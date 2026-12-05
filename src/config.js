@@ -17,19 +17,19 @@ export const MODEL_YAW = 0;
 
 export const PIECE_MODELS = {
   white: {
-    king: null,
-    queen: null,
-    bishop: null,
-    knight: null,
-    rook: null,
-    pawn: null,
+    king: 'assets/models/unicorn/king.glb',
+    queen: 'assets/models/unicorn/queen.glb',
+    bishop: 'assets/models/unicorn/bishop.glb',
+    knight: 'assets/models/unicorn/knight.glb',
+    rook: 'assets/models/unicorn/rook.glb',
+    pawn: 'assets/models/unicorn/pawn.glb',
   },
   black: {
-    king: null,
-    queen: null,
-    bishop: null,
-    knight: null,
-    rook: null,
-    pawn: null,
+    king: 'assets/models/dragon/king.glb',
+    queen: 'assets/models/dragon/queen.glb',
+    bishop: 'assets/models/dragon/bishop.glb',
+    knight: 'assets/models/dragon/knight.glb',
+    rook: 'assets/models/dragon/rook.glb',
+    pawn: 'assets/models/dragon/pawn.glb',
   },
 };
