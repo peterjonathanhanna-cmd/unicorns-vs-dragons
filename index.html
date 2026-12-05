@@ -61,6 +61,46 @@
       background: linear-gradient(90deg, #8c6230, #f0d7a2);
       transition: width 0.18s ease;
     }
+    #status-line {
+      position: fixed;
+      left: 50%;
+      bottom: 18px;
+      transform: translateX(-50%);
+      z-index: 3;
+      margin: 0;
+      padding: 8px 16px;
+      border-radius: 999px;
+      background: rgba(17, 12, 22, 0.72);
+      color: #f0e2c4;
+      font-family: Palatino Linotype, Palatino, Georgia, serif;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      font-size: 13px;
+      pointer-events: none;
+    }
+    #promo {
+      position: fixed;
+      left: 50%;
+      top: 46%;
+      transform: translate(-50%, -50%);
+      z-index: 4;
+      display: flex;
+      gap: 8px;
+      padding: 12px;
+      border-radius: 12px;
+      background: rgba(17, 12, 22, 0.92);
+      box-shadow: 0 0 0 1px rgba(240, 226, 196, 0.35);
+    }
+    #promo[hidden] { display: none; }
+    #promo button {
+      font-family: Palatino Linotype, Palatino, Georgia, serif;
+      color: #f0e2c4;
+      background: #2a2140;
+      border: 1px solid rgba(240, 226, 196, 0.4);
+      border-radius: 8px;
+      padding: 8px 12px;
+      cursor: pointer;
+    }
   </style>
   <script type="importmap">
     {
@@ -79,6 +119,13 @@
     <h1>Unicorns vs Dragons</h1>
     <div class="track"><div id="load-fill"></div></div>
     <p id="load-label">Lighting the hall</p>
+  </div>
+  <p id="status-line">Unicorns to move</p>
+  <div id="promo" hidden>
+    <button type="button" data-piece="q">Queen</button>
+    <button type="button" data-piece="r">Rook</button>
+    <button type="button" data-piece="b">Bishop</button>
+    <button type="button" data-piece="n">Knight</button>
   </div>
   <script type="module" src="/src/main.js"></script>
 </body>
