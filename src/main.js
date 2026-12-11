@@ -35,11 +35,11 @@ controls.target.set(0, 0.15, 0);
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 controls.enablePan = false;
-controls.minDistance = 6;
-controls.maxDistance = 16;
-controls.minPolarAngle = 0.28;
+controls.minDistance = 8;
+controls.maxDistance = 48;
+controls.minPolarAngle = 0.34;
 // Stay above the board: polar angle is measured from straight up, and π/2 is level.
-controls.maxPolarAngle = Math.PI / 2 - 0.16;
+controls.maxPolarAngle = Math.PI / 2 - 0.18;
 controls.update();
 
 addLights(scene);
@@ -102,6 +102,16 @@ function addLights(scene) {
   const fill = new THREE.DirectionalLight(0xffe6cc, 0.32);
   fill.position.set(-3.2, 3.4, 6);
   scene.add(fill);
+
+  // Warm light in front of the dragon rank, so the dark models pick up
+  // without lifting the unicorns on the near side.
+  const dragonRim = new THREE.DirectionalLight(0xffb48a, 1.15);
+  dragonRim.position.set(-1.6, 4.4, -8.2);
+  scene.add(dragonRim);
+  // In front of the dragon rank only. Distance dies before the unicorns.
+  const dragonFill = new THREE.PointLight(0xff9a55, 46, 4.8, 2);
+  dragonFill.position.set(0, 2.05, -2.55);
+  scene.add(dragonFill);
 }
 
 function addEnvironment(renderer, scene) {
@@ -130,6 +140,11 @@ function addHall(scene) {
   const capGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.16, 8);
   for (let i = 0; i < 8; i += 1) {
     const angle = (i / 8) * Math.PI * 2;
+    const x = Math.cos(angle) * 11.2;
+    const z = Math.sin(angle) * 11.2;
+    // White sits on +Z. That column stands between the default camera and
+    // the board, so it is left out of the ring.
+    if (z > 9 && Math.abs(x) < 3) continue;
     const group = new THREE.Group();
     const pillar = new THREE.Mesh(shaft, stone);
     pillar.position.y = 3.5;
@@ -138,7 +153,7 @@ function addHall(scene) {
     const cap = new THREE.Mesh(capGeo, stone);
     cap.position.y = 7.2;
     group.add(pillar, cap);
-    group.position.set(Math.cos(angle) * 11.2, 0, Math.sin(angle) * 11.2);
+    group.position.set(x, 0, z);
     scene.add(group);
 
     const brazier = new THREE.PointLight(0xffb070, 0.7, 8, 2);

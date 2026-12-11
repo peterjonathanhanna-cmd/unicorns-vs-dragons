@@ -1,5 +1,7 @@
 // Legal chess: moves, check, mate, stalemate, castling, en passant,
 // promotion, and threefold / fifty-move draws.
+// Wild mode: kings may walk into check or mate; the game ends only when a
+// king is actually captured, and no draws or castling rights apply.
 
 export const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -15,10 +17,12 @@ const BISHOP = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
 const ROOK = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const QUEEN = BISHOP.concat(ROOK);
 
-export function createState(fen = START_FEN) {
+export function createState(fen = START_FEN, wild = false) {
   const state = parseFen(fen);
   state.reps = new Map();
   state.keyLog = [];
+  state.wild = Boolean(wild);
+  if (state.wild) state.castle = 0; // no castling: the king may wander freely
   remember(state);
   return state;
 }
@@ -69,10 +73,14 @@ export function inCheck(state, white = state.turn === 'w') {
   return isAttacked(state.board, king, !white);
 }
 
-export function legalMoves(state) {
+export function legalMoves(state, wild = state && state.wild) {
   const pseudo = pseudoMoves(state);
   const legal = [];
   for (const move of pseudo) {
+    if (wild) {
+      legal.push(move);
+      continue;
+    }
     make(state, move);
     const safe = !inCheck(state, state.turn === 'b');
     unmake(state, move);
@@ -88,6 +96,7 @@ export function legalAlgebraic(state, square) {
 }
 
 export function status(state) {
+  if (state.wild) return 'playing'; // kings may not be checked or mated
   const check = inCheck(state);
   const moves = legalMoves(state);
   if (moves.length === 0) return check ? 'checkmate' : 'stalemate';
@@ -345,6 +354,7 @@ function castleMoves(state, index, moves) {
   const white = state.turn === 'w';
   const home = white ? 4 : 60;
   if (index !== home) return;
+  if (state.wild) return; // the king may never castle in wild chess
   if (isAttacked(state.board, home, !white)) return;
   const rights = white
     ? [[WK, 7, 6, 5, [5, 6]], [WQ, 0, 2, 3, [1, 2, 3]]]

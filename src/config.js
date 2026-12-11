@@ -5,12 +5,12 @@
 export const PIECE_TYPES = ['king', 'queen', 'bishop', 'knight', 'rook', 'pawn'];
 
 export const TARGET_HEIGHT = {
-  king: 0.96,
-  queen: 0.82,
-  bishop: 0.7,
-  knight: 0.6,
-  rook: 0.6,
-  pawn: 0.46,
+  king: 1.28,
+  queen: 1.09,
+  bishop: 0.93,
+  knight: 0.8,
+  rook: 0.8,
+  pawn: 0.61,
 };
 
 export const MODEL_YAW = 0;

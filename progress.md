@@ -5,3 +5,12 @@
 - 12:38 Step A done (19 min, procedural pieces). Unicorn DONE. 12:39 Step B sent (real GLBs + rules + AI worker + click-to-move). Note: V2 models may overwrite source GLBs later (watch fantasy-chess\models\V2_DONE.txt) -> re-copy/re-optimize, recheck scaling.
 - 13:07 Step B done (26 min): rules (perft ok), depth-4 AI worker, click-to-move. Agent refused to copy external GLBs, so I copied them into assets/models/source/. 13:15 sent promptC1 (optimize script + GLB loading w/ auto bbox scaling).
 - 13:35 C1 done: GLBs optimized (scripts/optimize-models.mjs, ~35k tris, 2048 tex), auto bbox scaling. Laptop bridge offline ~13:40-14:44 (no reboot). 14:45 sent promptC2 (UI, glitter/explosion effects, local vendor + play.vbs launcher).
+- 15:33 C2 done (~48 min). 15:45 verified on laptop GPU via headless Edge (all pass). 15:49 sent promptD (SAN fix, bigger pieces, brighter dragons, pinker glitter, better debris). Shortcuts: Start menu + Desktop 'Unicorns vs Dragons' -> wscript play.vbs.
+- 16:12 promptD done (~23 min). 16:16 re-verified: all pass, 1 console error (dragon king not taller than queen). 16:18 sent promptE to fix.
+- 16:22 promptE code landed (enforceHeightOrder + console.warn). Agent left a Resume button without a wrap-up, but 16:28 re-verify: 0 console.errors; heights W k1.28>q1.08>b0.93>n/r0.80>p0.61, B k1.046>q0.946>b0.886>n/r0.80>p0.61. Waiting on V2_DONE.txt.
+- 17:21 copied trimmed unicorn queen/knight/pawn into source, reran optimize-models.mjs. Re-verify next.
+- 17:22 re-verified after trim: 0 console.errors, 32 pieces, heights W k1.28>q1.09>b0.93>n/r0.80>p0.61, B k1.046>q0.946>b0.886>n/r0.80>p0.61. Queen bbox spanX 0.676 spanZ 0.605 (fits square; stray puck gone). Shot at uvd-tools\shots-final\final_start.png.
+- 13:10 ET Dec 6: folder backup at unicorns-vs-dragons-backup-20261206. Sent promptF (camera framing+limits+Reset view, piece icons+toggle, single game-over banner).
+- 13:38 ET Dec 6: promptF done (~20 min). Headless verify passed: full board 1280x720 and 1920x1080, zoom 18.2->45.9 / 7.8, Reset+R restore, 32 icons toggle+localStorage, scholar mate banner count=1, 0 game console errors.
+- 14:23 ET Dec 6: backup unicorns-vs-dragons-backup-20261206-pillar. Sent promptG (hide camera-side hall pillars; leave camera/icons/banner alone).
+- 14:25 ET Dec 6: promptG done. Removed the +Z (White-side) hall pillar. Headless verify: full board at 1280x720 and 1920x1080, no pillar in front, 0 game console errors. Shot shots-pillar\fix_nopillar.png.

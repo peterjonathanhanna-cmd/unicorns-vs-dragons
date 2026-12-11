@@ -9,16 +9,21 @@ const DEBRIS = 42;
 const SMOKE = 28;
 const EMBERS = 36;
 
-const PINK = [0xf7a1c4, 0xe7d2ff, 0xf3d48a];
-const FIRE = [0xfff1c2, 0xffb15a, 0xff6a2a, 0xc2410c];
+const PINK = [0xff5fa2, 0xe090ff, 0xf0b429, 0xff8ec8, 0xc084fc, 0xf6c453];
+const ROCK = [0x4a3028, 0x2a2220, 0x5c2a22, 0x3a2a28];
 
 export function createEffects(scene) {
-  const dots = makePool(scene, new THREE.SphereGeometry(0.055, 6, 5), additive(), DOTS);
-  const stars = makePool(scene, starGeometry(), additive(), STARS);
-  const debris = makePool(scene, new THREE.BoxGeometry(0.26, 0.18, 0.22), chunkMaterial(), DEBRIS);
+  const dots = makePool(scene, new THREE.SphereGeometry(0.09, 7, 6), sparkleMaterial(), DOTS);
+  const stars = makePool(scene, starGeometry(), sparkleMaterial(), STARS);
+  const rock = rockGeometry();
+  const debris = makePool(scene, rock, chunkMaterial(), DEBRIS);
+  const edges = makePool(scene, rock, edgeMaterial(), DEBRIS);
+  // Hot shell first, dark rock after, so only the rim of the shell shows.
+  edges.renderOrder = 2;
+  debris.renderOrder = 4;
   const smoke = makePool(scene, new THREE.SphereGeometry(0.34, 8, 6), smokeMaterial(), SMOKE);
   const embers = makePool(scene, new THREE.SphereGeometry(0.1, 8, 6), additive(), EMBERS);
-  const pools = [dots, stars, debris, smoke, embers];
+  const pools = [dots, stars, debris, edges, smoke, embers];
 
   const fireball = new THREE.Mesh(
     new THREE.SphereGeometry(0.85, 24, 18),
@@ -46,7 +51,7 @@ export function createEffects(scene) {
   core.frustumCulled = false;
   scene.add(fireball, core);
 
-  const pinkLight = new THREE.PointLight(0xffc4de, 0, 4.5, 2);
+  const pinkLight = new THREE.PointLight(0xff5fa2, 0, 3.4, 2);
   const fireLight = new THREE.PointLight(0xff7a18, 0, 6.5, 2);
   pinkLight.visible = false;
   fireLight.visible = false;
@@ -66,6 +71,8 @@ export function createEffects(scene) {
   let heldCamera = null;
   let muted = false;
   let audio = null;
+  let bus = null;
+  let level = 0.85;
   let last = null;
 
   function play(kind, position, mesh) {
@@ -83,9 +90,9 @@ export function createEffects(scene) {
 
   function burst(kind, origin) {
     if (kind === 'glitter') {
-      spray(slots.dot, 250, origin, glitterDot);
-      spray(slots.star, 80, origin, glitterStar);
-      flash(pinkLight, origin, 3.2);
+      spray(slots.dot, 150, origin, glitterDot);
+      spray(slots.star, 72, origin, glitterStar);
+      flash(pinkLight, origin, 0.22);
       chime();
       return;
     }
@@ -101,7 +108,7 @@ export function createEffects(scene) {
     core.scale.setScalar(1);
     fireball.material.opacity = 1;
     core.material.opacity = 1;
-    flash(fireLight, origin, 8);
+    flash(fireLight, origin, 4.5);
     shakeFrom = performance.now();
     shakeUntil = shakeFrom + 480;
     boom();
@@ -130,6 +137,7 @@ export function createEffects(scene) {
     write(dots, slots.dot);
     write(stars, slots.star);
     write(debris, slots.debris);
+    write(edges, slots.debris, { scale: 1.16, tint: 0xff5a18 });
     write(smoke, slots.smoke);
     write(embers, slots.ember);
 
@@ -144,7 +152,7 @@ export function createEffects(scene) {
         core.visible = false;
       }
     }
-    fadeLight(pinkLight, dt * 2.4);
+    fadeLight(pinkLight, dt * 4.5);
     fadeLight(fireLight, dt * 3.2);
   }
 
@@ -176,6 +184,20 @@ export function createEffects(scene) {
     muted = next;
   }
 
+  function setVolume(next) {
+    level = Math.min(1, Math.max(0, next));
+    if (bus) bus.gain.value = level * 1.75;
+  }
+
+  function output() {
+    if (!bus) {
+      bus = audio.createGain();
+      bus.gain.value = level * 1.75;
+      bus.connect(audio.destination);
+    }
+    return bus;
+  }
+
   return {
     play,
     tick,
@@ -183,6 +205,7 @@ export function createEffects(scene) {
     shakeCamera,
     unlock,
     setMuted,
+    setVolume,
     get last() {
       return last;
     },
@@ -208,7 +231,7 @@ export function createEffects(scene) {
     gain.gain.setValueAtTime(0.55, t);
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.6);
     osc.connect(gain);
-    gain.connect(audio.destination);
+    gain.connect(output());
     osc.start(t);
     osc.stop(t + 0.62);
     noiseBurst(t, 0.28, 400, 0.35);
@@ -223,7 +246,7 @@ export function createEffects(scene) {
     gain.gain.exponentialRampToValueAtTime(volume, when + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.0001, when + length);
     osc.connect(gain);
-    gain.connect(audio.destination);
+    gain.connect(output());
     osc.start(when);
     osc.stop(when + length + 0.02);
   }
@@ -244,7 +267,7 @@ export function createEffects(scene) {
     gain.gain.exponentialRampToValueAtTime(0.001, when + length);
     source.connect(filter);
     filter.connect(gain);
-    gain.connect(audio.destination);
+    gain.connect(output());
     source.start(when);
   }
 }
@@ -281,12 +304,15 @@ function fill(count) {
       axis: new THREE.Vector3(1, 0, 0),
       spinSpeed: 0,
       scale: 1,
+      squash: new THREE.Vector3(1, 1, 1),
       grow: 0,
       gravity: 0,
       drag: 0,
       color: new THREE.Color(),
       phase: 0,
       twinkle: 0,
+      glow: 1,
+      floor: false,
     });
   }
   return items;
@@ -306,34 +332,67 @@ function spray(items, count, origin, init) {
 }
 
 function glitterDot(slot) {
-  launch(slot, 1.6, 2.3, 0.55, 1.7);
-  slot.gravity = 0.4;
-  slot.scale = 1.15 + Math.random() * 1.7;
+  const falling = Math.random() < 0.38;
+  if (falling) {
+    launch(slot, 1.75, 2.2, 0.12, 0.42);
+    slot.vel.y = 0.35 + Math.random() * 0.7;
+    slot.gravity = 1.05;
+    slot.floor = true;
+  } else {
+    launch(slot, 1.6, 2.15, 0.25, 0.85);
+    slot.gravity = 0.28;
+    slot.floor = false;
+  }
+  slot.scale = 1.15 + Math.random() * 1.25;
   slot.twinkle = 1;
+  slot.glow = 1;
+  slot.sparkle = true;
   slot.color.setHex(PINK[Math.floor(Math.random() * PINK.length)]);
+  scatter(slot, 0.06, 1.2);
 }
 
 function glitterStar(slot) {
-  launch(slot, 1.7, 2.4, 0.45, 1.5);
-  slot.gravity = 0.28;
-  slot.scale = 1.8 + Math.random() * 2.2;
+  launch(slot, 1.65, 2.2, 0.18, 0.7);
+  slot.gravity = 0.22;
+  slot.scale = 2.1 + Math.random() * 1.5;
   slot.twinkle = 1;
-  slot.spinSpeed = 2 + Math.random() * 6;
+  slot.glow = 1;
+  slot.sparkle = true;
+  faceCamera(slot);
   slot.color.setHex(PINK[Math.floor(Math.random() * PINK.length)]);
+  scatter(slot, 0.1, 1.15);
 }
 
 function debrisChunk(slot) {
   launch(slot, 1.6, 2.3, 0.8, 1.8);
   slot.vel.y += 2.0 + Math.random() * 2.2;
   slot.gravity = 2.6;
-  slot.scale = 2.4 + Math.random() * 2.2;
+  slot.scale = 0.85 + Math.random() * 0.9;
+  slot.squash.set(0.55 + Math.random() * 0.9, 0.45 + Math.random() * 0.7, 0.55 + Math.random() * 0.95);
   slot.spinSpeed = 3 + Math.random() * 8;
-  slot.color.setHex(FIRE[Math.floor(Math.random() * FIRE.length)]);
+  slot.color.setHex(ROCK[Math.floor(Math.random() * ROCK.length)]);
   const spread = 0.12 + Math.random() * 0.22;
   const angle = Math.random() * Math.PI * 2;
   slot.pos.x += Math.cos(angle) * spread;
   slot.pos.z += Math.sin(angle) * spread;
   slot.pos.y += Math.random() * 0.18;
+}
+
+function faceCamera(slot) {
+  const tilt = faceCamera._e || (faceCamera._e = new THREE.Euler());
+  tilt.set(-0.68, 0, Math.random() * Math.PI * 2);
+  slot.spin.setFromEuler(tilt);
+  slot.spinSpeed = 0;
+}
+
+function scatter(slot, min, extra) {
+  // Even across the disc. A linear radius piles sparkles on the middle
+  // and additive overlap there reads as a white core.
+  const spread = min + Math.sqrt(Math.random()) * extra;
+  const angle = Math.random() * Math.PI * 2;
+  slot.pos.x += Math.cos(angle) * spread;
+  slot.pos.z += Math.sin(angle) * spread;
+  slot.pos.y += (Math.random() - 0.2) * 0.55;
 }
 
 function smokePuff(slot) {
@@ -389,6 +448,12 @@ function step(items, dt, now, tumble) {
     const drift = Math.sin(now * 0.003 + slot.phase) * 0.15;
     slot.vel.x += drift * dt;
     slot.pos.addScaledVector(slot.vel, dt);
+    if (slot.floor && slot.pos.y < 0.22) {
+      slot.pos.y = 0.22;
+      slot.vel.y = 0;
+      slot.vel.x *= 0.9;
+      slot.vel.z *= 0.9;
+    }
     slot.vel.multiplyScalar(Math.max(0, 1 - slot.drag * dt));
     if (tumble || slot.spinSpeed) {
       spin.setFromAxisAngle(slot.axis, slot.spinSpeed * dt);
@@ -397,9 +462,10 @@ function step(items, dt, now, tumble) {
   }
 }
 
-function write(mesh, items) {
+function write(mesh, items, extra) {
   const dummy = write._o || (write._o = new THREE.Object3D());
   const color = write._c || (write._c = new THREE.Color());
+  const scaleMul = extra?.scale || 1;
   let draw = 0;
   for (const slot of items) {
     if (!slot.alive) continue;
@@ -407,13 +473,24 @@ function write(mesh, items) {
     const twinkle = slot.twinkle
       ? 0.45 + 0.55 * Math.abs(Math.sin(slot.phase + slot.age * 18))
       : 1;
-    const size = slot.scale * (slot.grow ? 1 + slot.age * slot.grow : 1) * (0.35 + 0.65 * fade) * twinkle;
+    const size = slot.scale * (slot.grow ? 1 + slot.age * slot.grow : 1) * (0.55 + 0.45 * fade) * (slot.twinkle ? twinkle : 1);
     dummy.position.copy(slot.pos);
     dummy.quaternion.copy(slot.spin);
-    dummy.scale.setScalar(Math.max(0.001, size));
+    dummy.scale.set(
+      Math.max(0.001, size * slot.squash.x * scaleMul),
+      Math.max(0.001, size * slot.squash.y * scaleMul),
+      Math.max(0.001, size * slot.squash.z * scaleMul),
+    );
     dummy.updateMatrix();
     mesh.setMatrixAt(draw, dummy.matrix);
-    color.copy(slot.color).multiplyScalar(0.4 + 0.6 * fade * twinkle);
+    const glow = slot.glow ?? 1;
+    if (extra?.tint != null) color.setHex(extra.tint).multiplyScalar(0.4 + 0.6 * fade);
+    else if (slot.sparkle) {
+      // Stay in the hue. Darkening toward black would paint opaque dots,
+      // and brightening past 1 washes the cloud out to white.
+      const pulse = 0.78 + 0.22 * twinkle * (0.45 + 0.55 * fade);
+      color.copy(slot.color).multiplyScalar(pulse);
+    } else color.copy(slot.color).multiplyScalar(glow * (0.5 + 0.5 * fade * twinkle));
     mesh.setColorAt(draw, color);
     draw += 1;
   }
@@ -448,14 +525,48 @@ function additive() {
   });
 }
 
+function sparkleMaterial() {
+  // Normal blending keeps pink, lavender and gold from adding up to white.
+  return new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.94,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+}
+
 function chunkMaterial() {
   return new THREE.MeshStandardMaterial({
-    color: 0xfff1d6,
-    emissive: 0xff6a1a,
-    emissiveIntensity: 1.5,
-    roughness: 0.45,
-    metalness: 0.05,
+    color: 0x241614,
+    emissive: 0x5a1c0c,
+    emissiveIntensity: 0.28,
+    roughness: 0.92,
+    metalness: 0.04,
   });
+}
+
+function edgeMaterial() {
+  return new THREE.MeshBasicMaterial({
+    color: 0xff5a18,
+    depthWrite: false,
+  });
+}
+
+function rockGeometry() {
+  const geo = new THREE.IcosahedronGeometry(0.15, 0);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i += 1) {
+    const wobble = 0.45 + Math.random() * 1.15;
+    pos.setXYZ(
+      i,
+      pos.getX(i) * wobble,
+      pos.getY(i) * (0.4 + Math.random() * 1.15),
+      pos.getZ(i) * (0.45 + Math.random() * 1.1),
+    );
+  }
+  geo.computeVertexNormals();
+  return geo;
 }
 
 function smokeMaterial() {

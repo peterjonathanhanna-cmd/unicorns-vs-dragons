@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { BOARD_SURFACE, squareCenter } from './board.js';
 import { createEffects } from './effects.js';
-import { spawnPiece } from './pieces.js';
+import { createMusic } from './music.js';
+import { pieceIconsEnabled, setPieceIcons, spawnPiece } from './pieces.js';
 import {
   applyAlg,
   createState,
@@ -54,6 +55,7 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
   scene.add(markerRoot);
 
   const effects = createEffects(scene);
+  const music = createMusic();
   restoreCamera = effects.restoreCamera;
   shakeCamera = (cam, now) => effects.shakeCamera(cam, now);
 
@@ -79,7 +81,8 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
   const worker = new Worker(new URL('./ai.worker.js', import.meta.url), { type: 'module' });
   let requestId = 0;
   let epoch = 0;
-  let mode = 'unicorns';
+  let mode = storedMode();
+  let wildOn = storedWild();
   let selected = null;
   let busy = false;
   let thinking = false;
@@ -88,6 +91,16 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
   let promoFrom = null;
   let promoTo = null;
   let muted = false;
+  let outcomeText = '';
+  let resigned = false;
+  let wildWinner = null;
+  let kingTaken = false;
+  let wipe = null;
+  let difficulty = storedLevel();
+  let musicMode = storedMusic();
+  let volume = storedVolume();
+  effects.setVolume(volume / 100);
+  music.setVolume(volume / 100);
 
   const api = {
     scene,
@@ -113,7 +126,10 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
     refresh();
   };
 
-  window.addEventListener('pointerdown', () => effects.unlock(), { capture: true });
+  window.addEventListener('pointerdown', () => {
+    effects.unlock();
+    if (musicMode !== 'off') music.play(musicMode);
+  }, { capture: true });
 
   dom.addEventListener('pointerdown', (event) => {
     if (event.button !== 0) return;
@@ -142,7 +158,36 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
   }
 
   bind('new-game', () => newGame());
-  bind('undo', () => undo());
+  bind('quit', () => quitGame());
+  bind('wild', () => {
+    toggleWild();
+    paintWild();
+  });
+  const levels = document.getElementById('levels');
+  if (levels) {
+    levels.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-level]');
+      if (!button) return;
+      setDifficulty(button.dataset.level);
+    });
+  }
+  bind('music-fun', () => toggleMusic('fun'));
+  bind('music-calm', () => toggleMusic('calm'));
+  bind('reset-view', () => aimCamera());
+  bind('piece-icons', () => {
+    setPieceIcons(!pieceIconsEnabled(), pieces);
+    paintIconButton();
+  });
+  window.addEventListener('keydown', (event) => {
+    if (event.repeat) return;
+    if (event.key !== 'r' && event.key !== 'R') return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const target = event.target;
+    const tag = target && target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) return;
+    event.preventDefault();
+    aimCamera();
+  });
   bind('mute', () => {
     muted = !muted;
     effects.setMuted(muted);
@@ -151,6 +196,24 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
     button.textContent = muted ? 'Muted' : 'Sound';
     button.setAttribute('aria-pressed', String(muted));
   });
+  const volumeBar = document.getElementById('volume-bar');
+  if (volumeBar) {
+    volumeBar.value = String(volume);
+    volumeBar.addEventListener('input', () => {
+      const next = Number(volumeBar.value);
+      if (!Number.isFinite(next)) return;
+      volume = Math.min(100, Math.max(0, Math.round(next)));
+      effects.setVolume(volume / 100);
+      music.setVolume(volume / 100);
+      try {
+        localStorage.setItem('uvd-volume', String(volume));
+      } catch (error) {
+        // The level still applies for this visit.
+      }
+      paintVolume();
+    });
+  }
+  paintVolume();
   const modes = document.getElementById('modes');
   if (modes) {
     modes.addEventListener('click', (event) => {
@@ -165,6 +228,7 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
     for (const child of markerRoot.children) child.scale.setScalar(wave);
     effects.tick(now);
     if (anim) anim(now);
+    tickWipe(now);
   };
 
   fitView = aimCamera;
@@ -176,7 +240,9 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
     return {
       fen: toFen(game),
       turn: game.turn === 'w' ? 'white' : 'black',
-      status: status(game),
+      status: gameOverKind(),
+      difficulty,
+      wild: wildOn,
       history: history.map((item) => ({ ...item })),
     };
   }
@@ -193,8 +259,26 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
     if (next !== 'unicorns' && next !== 'dragons' && next !== 'two') return false;
     if (next === mode) return true;
     mode = next;
+    try {
+      localStorage.setItem('uvd-mode', mode);
+    } catch (error) {
+      // The choice still applies for this visit.
+    }
     newGame();
     return true;
+  }
+
+  // Wild Chess is a rules switch layered on top of any side or 2-player mode:
+  // kings may walk into check or mate, and the game ends only when a king falls.
+  function toggleWild() {
+    wildOn = !wildOn;
+    try {
+      localStorage.setItem('uvd-wild', wildOn ? 'on' : 'off');
+    } catch (error) {
+      // The switch still applies for this visit.
+    }
+    newGame();
+    return wildOn;
   }
 
   function newGame() {
@@ -208,15 +292,67 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
     history.length = 0;
     clearMarkers();
     hidePromo();
-    game = createState();
+    stopWipe();
+    game = createState(undefined, wildOn);
+    resigned = false;
+    wildWinner = null;
+    kingTaken = false;
+    outcomeText = '';
     rebuildPieces();
     aimCamera();
     refresh();
     if (aiTurn()) askAi();
   }
 
+  function quitGame() {
+    if (!ongoing()) return false;
+    requestId += 1;
+    epoch += 1;
+    thinking = false;
+    busy = false;
+    anim = null;
+    selected = null;
+    clearMarkers();
+    hidePromo();
+    resigned = true;
+    stopWipe();
+    rebuildPieces();
+    refresh();
+    return true;
+  }
+
+  function setDifficulty(next) {
+    if (next !== 'very-easy' && next !== 'easy' && next !== 'medium' && next !== 'hard') return false;
+    if (next === difficulty) return true;
+    difficulty = next;
+    try {
+      localStorage.setItem('uvd-difficulty', difficulty);
+    } catch (error) {
+      // The choice still applies for this visit.
+    }
+    if (thinking) {
+      requestId += 1;
+      thinking = false;
+      busy = false;
+      if (aiTurn()) askAi();
+    }
+    refresh();
+    return true;
+  }
+
+  function toggleMusic(next) {
+    musicMode = musicMode === next ? 'off' : next;
+    try {
+      localStorage.setItem('uvd-music', musicMode);
+    } catch (error) {
+      // The choice still applies for this visit.
+    }
+    music.play(musicMode);
+    paintMusic();
+  }
+
   function undo() {
-    if (!plies.length) return false;
+    if (resigned || wildWinner || !plies.length) return false;
     if (busy && !thinking) return false;
     if (thinking) {
       requestId += 1;
@@ -242,14 +378,14 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
   }
 
   function move(from, to, promo) {
-    if (busy) return false;
+    if (busy || resigned || wildWinner) return false;
     const ended = status(game);
     if (ended === 'checkmate' || ended === 'stalemate' || ended === 'draw') return false;
     const options = allLegal(game);
     const result = applyAlg(game, from, to, promo);
     if (!result || result.needsPromo) return false;
 
-    const san = toSan(options, result, status(game));
+    const san = toSan(options, result, wildResult(result) ? 'king' : status(game));
     history.push({ from, to, promo: result.promo || null, san });
     plies.push(result);
     clearMarkers();
@@ -274,11 +410,14 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
     busy = true;
     requestId += 1;
     refresh();
+    const limitMs = difficulty === 'very-easy' ? 40 : difficulty === 'easy' ? 400 : difficulty === 'hard' ? 2500 : 1500;
     worker.postMessage({
       id: requestId,
       fen: toFen(game),
       keyLog: game.keyLog,
-      limitMs: 1500,
+      limitMs,
+      difficulty,
+      wild: wildOn,
     });
   }
 
@@ -396,6 +535,8 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
         const at = victim.mesh.position.clone();
         const index = pieces.indexOf(victim);
         if (index >= 0) pieces.splice(index, 1);
+        const icon = victim.mesh.getObjectByName('piece-icon');
+        if (icon) victim.mesh.remove(icon);
         if (effects.play(kind, at, victim.mesh)) api.lastEffect = kind;
       }
     }
@@ -406,9 +547,59 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
       const side = mover.side;
       drop(mover);
       pieces.push(spawnPiece(scene, templates, PROMO[result.promo], side, file, rank));
+    } else {
+      remember(mover, result.to);
+    }
+    if (wildResult(result)) {
+      // Wild chess: the king fell, so the whole army behind it goes up.
+      kingTaken = true;
+      wildWinner = game.turn === 'w' ? 'Unicorns' : 'Dragons';
+      startWipe();
+      refresh();
+    }
+  }
+
+  function wildResult(result) {
+    return wildOn && result.captured && result.captured.toLowerCase() === 'k';
+  }
+
+  function startWipe() {
+    clearMarkers();
+    hidePromo();
+    selected = null;
+    thinking = false;
+    busy = false;
+    requestId += 1;
+    epoch += 1;
+    wipe = { next: performance.now() + 350 };
+  }
+
+  function stopWipe() {
+    wipe = null;
+  }
+
+  function tickWipe(now) {
+    if (!wipe || now < wipe.next) return;
+    const loser = game.turn === 'w' ? 'w' : 'b'; // the side whose king fell
+    const victims = [];
+    for (const piece of pieces) {
+      if (piece.side === (loser === 'w' ? 'white' : 'black')) victims.push(piece);
+    }
+    if (!victims.length) {
+      stopWipe();
       return;
     }
-    remember(mover, result.to);
+    const piece = victims.shift();
+    if (victims.length) victims.push(piece); // keep going around for an even spread
+    wipe.next = now + 170;
+    const at = piece.mesh.position.clone();
+    const kind = piece.side === 'black' ? 'glitter' : 'explosion';
+    const index = pieces.indexOf(piece);
+    if (index >= 0) pieces.splice(index, 1);
+    const icon = piece.mesh.getObjectByName('piece-icon');
+    if (icon) piece.mesh.remove(icon);
+    effects.play(kind, at, piece.mesh);
+    api.lastEffect = kind;
   }
 
   function remember(piece, index) {
@@ -485,13 +676,60 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
   }
 
   function aimCamera() {
-    // Vertical fov stays 40. A narrower canvas (the panel takes the side)
-    // sees less width, so step back until the frame fits. Wide windows stay close.
-    const distance = Math.min(15.5, Math.max(9.6, 13.8 / Math.max(camera.aspect, 0.75)));
-    const z = mode === 'dragons' ? -distance : distance;
-    camera.position.set(0, 7.6 * (distance / 9.6), z);
-    controls.target.set(0, 0.15, 0);
+    const board = scene.getObjectByName('board');
+    const box = new THREE.Box3();
+    if (board) box.setFromObject(board);
+    else box.set(new THREE.Vector3(-5.7, -1.9, -5.7), new THREE.Vector3(5.7, 0.8, 5.7));
+    // Headroom so the tallest piece is inside the same frame as the labels.
+    box.max.y = Math.max(box.max.y, BOARD_SURFACE + 1.4);
+    const target = box.getCenter(new THREE.Vector3());
+    const side = mode === 'dragons' ? -1 : 1;
+    const dir = new THREE.Vector3(0, 0.74, 0.9 * side).normalize();
+    const distance = distanceForBox(box, target, dir);
+
+    controls.enablePan = false;
+    controls.minPolarAngle = 0.34;
+    controls.maxPolarAngle = Math.PI / 2 - 0.18;
+    controls.minDistance = Math.min(8, distance * 0.55);
+    controls.maxDistance = Math.max(distance + 24, distance * 2.5);
+    camera.far = Math.max(80, controls.maxDistance + 40);
+    camera.updateProjectionMatrix();
+    if (scene.fog) {
+      scene.fog.near = distance + 10;
+      scene.fog.far = distance + 40;
+    }
+
+    controls.target.copy(target);
+    camera.position.copy(target).addScaledVector(dir, distance);
+    if (controls._sphericalDelta) controls._sphericalDelta.set(0, 0, 0);
+    if (controls._panOffset) controls._panOffset.set(0, 0, 0);
+    const damping = controls.enableDamping;
+    controls.enableDamping = false;
     controls.update();
+    controls.enableDamping = damping;
+  }
+
+  function distanceForBox(box, target, dir) {
+    const zAxis = dir.clone().normalize();
+    const xAxis = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), zAxis);
+    if (xAxis.lengthSq() < 1e-8) xAxis.set(1, 0, 0);
+    xAxis.normalize();
+    const yAxis = new THREE.Vector3().crossVectors(zAxis, xAxis).normalize();
+    const margin = 0.9;
+    const tanV = Math.tan((camera.fov * Math.PI) / 360) * margin;
+    const tanH = tanV * Math.max(camera.aspect, 0.25);
+    let distance = 1;
+    const corner = new THREE.Vector3();
+    for (const x of [box.min.x, box.max.x]) {
+      for (const y of [box.min.y, box.max.y]) {
+        for (const z of [box.min.z, box.max.z]) {
+          corner.set(x, y, z).sub(target);
+          const need = Math.max(Math.abs(corner.dot(xAxis)) / tanH, Math.abs(corner.dot(yAxis)) / tanV);
+          distance = Math.max(distance, need + corner.dot(zAxis) + 0.05);
+        }
+      }
+    }
+    return distance;
   }
 
   function clearMarkers() {
@@ -506,8 +744,16 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
   }
 
   function ongoing() {
+    if (resigned || wildWinner) return false;
     const kind = status(game);
     return kind === 'playing' || kind === 'check';
+  }
+
+  // What the panel shows: game-over kind, including the wild king capture.
+  function gameOverKind() {
+    if (resigned) return 'resigned';
+    if (wildWinner) return 'captured';
+    return status(game);
   }
 
   function refresh() {
@@ -515,10 +761,12 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
   }
 
   function paintPanel() {
-    const kind = status(game);
+    const kind = gameOverKind();
     const turnName = game.turn === 'w' ? 'Unicorns' : 'Dragons';
     let bannerText = '';
-    if (kind === 'check') bannerText = 'Check';
+    if (kind === 'captured') bannerText = wildWinner ? `${wildWinner} win — the king fell!` : '';
+    else if (kind === 'check') bannerText = 'Check';
+    else if (kind === 'resigned') bannerText = quitBanner();
     else if (kind === 'checkmate') bannerText = game.turn === 'w' ? 'Checkmate — dragons win' : 'Checkmate — unicorns win';
     else if (kind === 'stalemate') bannerText = 'Stalemate';
     else if (kind === 'draw') bannerText = drawReason(game) === 'fifty' ? 'Draw — fifty moves' : 'Draw — repetition';
@@ -527,15 +775,26 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
     const banner = document.getElementById('banner');
     const think = document.getElementById('thinking');
     const legacy = document.getElementById('status-line');
+    const terminal = kind === 'captured' || kind === 'checkmate' || kind === 'stalemate' || kind === 'draw' || kind === 'resigned';
     if (turnEl) {
-      turnEl.textContent = bannerText && kind !== 'check'
-        ? bannerText
-        : `${turnName} to move`;
+      turnEl.textContent = terminal ? 'Game over'
+        : wildOn ? `${turnName} to move — kings may walk into anything`
+          : `${turnName} to move`;
     }
     if (banner) {
-      banner.hidden = !bannerText;
-      banner.textContent = bannerText;
-      banner.dataset.kind = kind;
+      if (!terminal) {
+        outcomeText = '';
+        banner.hidden = kind !== 'check';
+        banner.textContent = kind === 'check' ? 'Check' : '';
+        if (kind === 'check') banner.dataset.kind = 'check';
+        else delete banner.dataset.kind;
+      } else if (outcomeText !== bannerText && bannerText) {
+        // One announcement per finished game. New Game clears outcomeText.
+        outcomeText = bannerText;
+        banner.hidden = false;
+        banner.textContent = bannerText;
+        banner.dataset.kind = kind;
+      }
     }
     if (think) think.hidden = !thinking;
     if (legacy) legacy.textContent = turnEl ? turnEl.textContent : '';
@@ -564,12 +823,106 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
       }
     }
 
-    const undoBtn = document.getElementById('undo');
-    if (undoBtn) undoBtn.disabled = plies.length === 0 || (busy && !thinking);
+    const quitBtn = document.getElementById('quit');
+    if (quitBtn) quitBtn.disabled = !ongoing();
     for (const button of document.querySelectorAll('#modes button')) {
       button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
     }
+    for (const button of document.querySelectorAll('#levels button')) {
+      button.setAttribute('aria-pressed', String(button.dataset.level === difficulty));
+    }
+    paintWild();
+    paintIconButton();
+    paintMusic();
   }
+
+  function paintWild() {
+    const button = document.getElementById('wild');
+    if (!button) return;
+    button.setAttribute('aria-pressed', String(wildOn));
+    button.textContent = wildOn ? 'Wild chess on' : 'Wild chess';
+  }
+
+  function quitBanner() {
+    if (mode === 'dragons') return 'You quit — unicorns win';
+    if (mode === 'unicorns') return 'You quit — dragons win';
+    return game.turn === 'w' ? 'Unicorns quit — dragons win' : 'Dragons quit — unicorns win';
+  }
+
+  function paintMusic() {
+    const fun = document.getElementById('music-fun');
+    const calm = document.getElementById('music-calm');
+    if (fun) fun.setAttribute('aria-pressed', String(musicMode === 'fun'));
+    if (calm) calm.setAttribute('aria-pressed', String(musicMode === 'calm'));
+  }
+
+  function paintVolume() {
+    const label = document.getElementById('volume-label');
+    const bar = document.getElementById('volume-bar');
+    if (label) label.textContent = `Volume ${volume}`;
+    if (!bar) return;
+    bar.value = String(volume);
+    bar.style.setProperty('--fill', `${volume}%`);
+  }
+
+  function paintIconButton() {
+    const button = document.getElementById('piece-icons');
+    if (!button) return;
+    const on = pieceIconsEnabled();
+    button.textContent = on ? 'Icons on' : 'Icons off';
+    button.setAttribute('aria-pressed', String(on));
+  }
+}
+
+function storedMode() {
+  try {
+    const value = localStorage.getItem('uvd-mode');
+    if (value === 'unicorns' || value === 'dragons' || value === 'two') return value;
+  } catch (error) {
+    // Keep the usual mode.
+  }
+  return 'unicorns';
+}
+
+function storedWild() {
+  try {
+    return localStorage.getItem('uvd-wild') === 'on';
+  } catch (error) {
+    // Keep regular chess until someone flips the switch.
+  }
+  return false;
+}
+
+function storedLevel() {
+  try {
+    const value = localStorage.getItem('uvd-difficulty');
+    if (value === 'very-easy' || value === 'easy' || value === 'medium' || value === 'hard') return value;
+  } catch (error) {
+    // Keep the usual opponent.
+  }
+  return 'medium';
+}
+
+function storedVolume() {
+  try {
+    const raw = localStorage.getItem('uvd-volume');
+    if (raw == null || raw === '') return 85;
+    const value = Number(raw);
+    if (Number.isFinite(value) && value >= 0 && value <= 100) return Math.round(value);
+  } catch (error) {
+    // Start loud enough to hear.
+  }
+  return 85;
+}
+
+function storedMusic() {
+  try {
+    const value = localStorage.getItem('uvd-music');
+    if (value === 'fun' || value === 'calm' || value === 'off') return value;
+  } catch (error) {
+    // Music stays off until a button is pressed.
+  }
+  return 'off';
 }
 
 function bind(id, fn) {
@@ -589,7 +942,7 @@ function toSan(options, move, kind) {
       text = (capture ? `${FILES[move.from & 7]}x` : '') + dest;
     } else {
       const rivals = options.filter((item) => (
-        item !== move && item.moved === move.moved && item.to === move.to
+        item.from !== move.from && item.moved === move.moved && item.to === move.to
       ));
       let dis = '';
       if (rivals.length) {
@@ -605,7 +958,8 @@ function toSan(options, move, kind) {
     }
     if (move.promo) text += `=${move.promo.toUpperCase()}`;
   }
-  if (kind === 'checkmate') text += '#';
+  if (kind === 'king') text += 'XK'; // wild chess: this move took a king
+  else if (kind === 'checkmate') text += '#';
   else if (kind === 'check') text += '+';
   return text;
 }

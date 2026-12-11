@@ -1,6 +1,9 @@
 // Dragon opponent. Runs off the main thread so the board stays responsive.
-// Search: negamax, alpha-beta, captures first, piece-square tables,
-// iterative deepening through depth 4, stopped near 1.5s.
+// Search: negamax, alpha-beta, captures first, piece-square tables.
+// Very easy picks a legal move at random. Easy looks two plies ahead.
+// Medium is iterative deepening through depth 4, stopped near 1.5s.
+// Hard reaches depth 6 inside 2.5s, and never picks a blunder when a quiet
+// move scores within 30 centipawns of the best one.
 
 import {
   createState,
@@ -82,8 +85,8 @@ const TABLES = {
   ],
 };
 
-export function chooseMove(fen, keyLog, limitMs = 1500, clock = () => performance.now()) {
-  const state = createState(fen);
+export function chooseMove(fen, keyLog, limitMs = 1500, clock = () => performance.now(), difficulty = 'medium', wild = false) {
+  const state = createState(fen, wild);
   if (Array.isArray(keyLog) && keyLog.length) {
     state.keyLog = keyLog.slice();
     state.reps = new Map();
@@ -93,11 +96,32 @@ export function chooseMove(fen, keyLog, limitMs = 1500, clock = () => performanc
   const rootMoves = legalMoves(state).filter((move) => !move.promo || move.promo === 'q');
   if (!rootMoves.length) return null;
 
-  const deadline = clock() + limitMs;
+  const hard = difficulty === 'hard';
+  const level = difficulty === 'very-easy'
+    ? { depth: 0, limit: 40 }
+    : difficulty === 'easy'
+      ? { depth: 2, limit: Math.min(limitMs, 400) }
+      : hard
+        ? { depth: 6, limit: Math.min(limitMs, 2500) }
+        : { depth: MAX_DEPTH, limit: limitMs };
+
+  if (level.depth === 0) {
+    const pick = rootMoves[Math.floor(Math.random() * rootMoves.length)];
+    return {
+      from: sqToAlg(pick.from),
+      to: sqToAlg(pick.to),
+      promo: pick.promo,
+      depth: 0,
+    };
+  }
+
+  const deadline = clock() + level.limit;
   let best = rootMoves[0];
   let depthReached = 0;
+  // Hard mode: root scores by move, so a safe near-best move can win a tie.
+  const rootScores = hard ? new Map() : null;
 
-  for (let depth = 1; depth <= MAX_DEPTH; depth += 1) {
+  for (let depth = 1; depth <= level.depth; depth += 1) {
     const ordered = orderMoves(rootMoves, best);
     let localBest = ordered[0];
     let localScore = -Infinity;
@@ -123,6 +147,7 @@ export function chooseMove(fen, keyLog, limitMs = 1500, clock = () => performanc
         unmake(state, move);
       }
       if (!finished) break;
+      if (rootScores) rootScores.set(move, score);
       if (score > localScore) {
         localScore = score;
         localBest = move;
@@ -135,6 +160,26 @@ export function chooseMove(fen, keyLog, limitMs = 1500, clock = () => performanc
     depthReached = depth;
   }
 
+  if (hard && depthReached > 1) {
+    // Prefer a quiet move over a risky capture or check when the engines
+    // score them about the same: fewer sharp blunders, steadier play.
+    let bestScore = -Infinity;
+    for (const score of rootScores.values()) if (score > bestScore) bestScore = score;
+    const SLACK = 30;
+    let chosen = best;
+    let chosenScore = -Infinity;
+    for (const [move, score] of rootScores) {
+      if (score < bestScore - SLACK) continue;
+      const risky = (move.captured || move.promo) ? 1 : 0;
+      const key = score - risky * 40;
+      if (key > chosenScore || (key === chosenScore && score > (rootScores.get(chosen) ?? -Infinity))) {
+        chosenScore = key;
+        chosen = move;
+      }
+    }
+    best = chosen;
+  }
+
   return {
     from: sqToAlg(best.from),
     to: sqToAlg(best.to),
@@ -145,11 +190,19 @@ export function chooseMove(fen, keyLog, limitMs = 1500, clock = () => performanc
 
 function negamax(state, depth, alpha, beta, deadline, clock, ply) {
   if (clock() >= deadline) throw TIME_UP;
-  if (state.half >= 100 || (state.reps.get(positionKey(state)) || 0) >= 3) return 0;
+  if (!state.wild) {
+    if (state.half >= 100 || (state.reps.get(positionKey(state)) || 0) >= 3) return 0;
+  }
   if (depth === 0) return evaluate(state);
 
   const moves = legalMoves(state);
-  if (!moves.length) return inCheck(state) ? -MATE + ply : 0;
+  if (!moves.length) return inCheck(state) ? -MATE + ply : 0; // never happens in wild
+  // In wild chess the opponent's king may sit right next to us on depth 0;
+  // a one-ply snap grab takes it (VALUE.k is 0, so this makes it visible).
+  if (depth === 1) {
+    const grab = moves.find((move) => move.captured && move.captured.toLowerCase() === 'k');
+    if (grab) return MATE - 1000;
+  }
 
   let best = -Infinity;
   for (const move of orderMoves(moves)) {
@@ -214,7 +267,14 @@ if (inWorker) {
   self.onmessage = (event) => {
     const data = event.data || {};
     try {
-      const move = chooseMove(data.fen, data.keyLog, data.limitMs || 1500);
+      const move = chooseMove(
+        data.fen,
+        data.keyLog,
+        data.limitMs || 1500,
+        undefined,
+        data.difficulty || 'medium',
+        data.wild || false,
+      );
       self.postMessage({ id: data.id, move });
     } catch (error) {
       self.postMessage({ id: data.id, move: null, error: String(error && error.message || error) });

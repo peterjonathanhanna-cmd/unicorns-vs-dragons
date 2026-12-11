@@ -4,7 +4,12 @@ import { MODEL_YAW, PIECE_MODELS, PIECE_TYPES, TARGET_HEIGHT } from './config.js
 
 const FILES = 'abcdefgh';
 const BACK_RANK = ['rook', 'knight', 'bishop', 'queen', 'king', 'bishop', 'knight', 'rook'];
-const MAX_FOOTPRINT = 0.9;
+const MAX_FOOTPRINT = 0.94;
+// The king may use a little more of the square. 0.96 is the spill check.
+const KING_FOOTPRINT = 0.95;
+// Clear of the self-check, which wants more than 0.04 between ranks.
+const KING_GAP = 0.1;
+const RANK_GAP = 0.06;
 
 const BUILDERS = {
   white: {
@@ -52,6 +57,7 @@ export async function loadTemplates(onProgress) {
     if (job.url) {
       try {
         const root = await loadModel(job.url);
+        if (job.side === 'black') warmDragon(root);
         built = prepareModel(root);
         fromGlb = true;
       } catch (error) {
@@ -70,6 +76,10 @@ export async function loadTemplates(onProgress) {
     done += 1;
     onProgress(done / jobs.length, label);
   }
+  // A wide model (dragon wings) hits the square before its target height.
+  // Pull the shorter ranks down so the king still wins if the GLBs change.
+  enforceHeightOrder(templates, 'white');
+  enforceHeightOrder(templates, 'black');
   return templates;
 }
 
@@ -84,6 +94,43 @@ export function placeStartingPieces(scene, templates) {
   return pieces;
 }
 
+const ICON_KEY = 'uvd-piece-icons';
+const ICONS = {
+  white: { king: '♔', queen: '♕', rook: '♖', bishop: '♗', knight: '♘', pawn: '♙' },
+  black: { king: '♚', queen: '♛', rook: '♜', bishop: '♝', knight: '♞', pawn: '♟' },
+};
+const iconMaterials = new Map();
+
+function iconsStored() {
+  try {
+    const value = localStorage.getItem(ICON_KEY);
+    if (value == null) return true;
+    return value === '1' || value === 'true';
+  } catch (error) {
+    return true;
+  }
+}
+
+let iconsOn = iconsStored();
+
+export function pieceIconsEnabled() {
+  return iconsOn;
+}
+
+export function setPieceIcons(on, list) {
+  iconsOn = !!on;
+  try {
+    localStorage.setItem(ICON_KEY, iconsOn ? '1' : '0');
+  } catch (error) {
+    // Private browsing can refuse storage. The button still toggles this game.
+  }
+  if (!list) return;
+  for (const piece of list) {
+    const icon = piece.mesh.getObjectByName('piece-icon');
+    if (icon) icon.visible = iconsOn;
+  }
+}
+
 export function spawnPiece(scene, templates, type, side, file, rank) {
   const mesh = templates[`${side}:${type}`].clone(true);
   const { x, z } = squareCenter(file, rank);
@@ -91,8 +138,58 @@ export function spawnPiece(scene, templates, type, side, file, rank) {
   mesh.position.set(x, BOARD_SURFACE, z);
   mesh.rotation.y = side === 'white' ? Math.PI : 0;
   mesh.userData = { type, side, file, rank, square, model: mesh.userData.model || 'procedural' };
+  mesh.updateMatrixWorld(true);
+  const top = new THREE.Box3().setFromObject(mesh).max.y - mesh.position.y;
+  const parentScale = mesh.getWorldScale(new THREE.Vector3()).y || 1;
+  const icon = new THREE.Sprite(pieceIconMaterial(side, type));
+  icon.name = 'piece-icon';
+  icon.position.y = (top + 0.28) / parentScale;
+  // Constant screen size. Small enough that neighbours do not cover each other
+  // in the full-board view, still readable when the camera zooms in.
+  icon.scale.setScalar(0.034 / parentScale);
+  icon.center.set(0.5, 0.5);
+  icon.renderOrder = 6;
+  icon.visible = iconsOn;
+  mesh.add(icon);
   scene.add(mesh);
   return { type, side, file, rank, square, mesh };
+}
+
+function pieceIconMaterial(side, type) {
+  const key = `${side}:${type}`;
+  const cached = iconMaterials.get(key);
+  if (cached) return cached;
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const g = canvas.getContext('2d');
+  g.clearRect(0, 0, 128, 128);
+  g.beginPath();
+  g.arc(64, 64, 56, 0, Math.PI * 2);
+  g.fillStyle = side === 'white' ? '#f4c6de' : '#3a241c';
+  g.fill();
+  g.lineWidth = 8;
+  g.strokeStyle = side === 'white' ? '#fff6fa' : '#e7a15a';
+  g.stroke();
+  g.font = '700 78px "Segoe UI Symbol", "DejaVu Sans", Georgia, serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.lineWidth = 7;
+  g.strokeStyle = side === 'white' ? '#6a304c' : '#1a0c08';
+  g.strokeText(ICONS[side][type], 64, 70);
+  g.fillStyle = side === 'white' ? '#fff8fb' : '#f3c48a';
+  g.fillText(ICONS[side][type], 64, 70);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const material = new THREE.SpriteMaterial({
+    map: texture,
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+    sizeAttenuation: false,
+  });
+  iconMaterials.set(key, material);
+  return material;
 }
 
 export function verifySetup(pieces, camera, controls) {
@@ -173,8 +270,35 @@ export function verifySetup(pieces, camera, controls) {
     errors.push('the camera can go under the board');
   }
 
-  if (errors.length) console.error(`[chess] ${errors.join(' | ')}`);
+  if (errors.length) console.warn(`[chess] ${errors.join(' | ')}`);
   return errors;
+}
+
+function pieceHeight(holder) {
+  holder.updateMatrixWorld(true);
+  return new THREE.Box3().setFromObject(holder).getSize(new THREE.Vector3()).y;
+}
+
+function capHeight(holder, maxHeight) {
+  const current = pieceHeight(holder);
+  if (!(current > maxHeight + 1e-4) || current < 1e-4) return current;
+  holder.scale.multiplyScalar(maxHeight / current);
+  holder.updateMatrixWorld(true);
+  return maxHeight;
+}
+
+function enforceHeightOrder(templates, side) {
+  const holder = (type) => templates[`${side}:${type}`];
+  const kingH = pieceHeight(holder('king'));
+  const queenH = capHeight(holder('queen'), kingH - KING_GAP);
+  const bishopH = capHeight(holder('bishop'), queenH - RANK_GAP);
+  const knightH = pieceHeight(holder('knight'));
+  const rookH = pieceHeight(holder('rook'));
+  const shared = Math.min(knightH, rookH, bishopH - RANK_GAP);
+  capHeight(holder('knight'), shared);
+  capHeight(holder('rook'), shared);
+  const minorH = Math.min(pieceHeight(holder('knight')), pieceHeight(holder('rook')));
+  capHeight(holder('pawn'), minorH - RANK_GAP);
 }
 
 function fitPiece(content, type) {
@@ -184,9 +308,10 @@ function fitPiece(content, type) {
   content.updateMatrixWorld(true);
   let box = new THREE.Box3().setFromObject(content);
   const size = box.getSize(new THREE.Vector3());
+  const footprint = type === 'king' ? KING_FOOTPRINT : MAX_FOOTPRINT;
   const scale = Math.min(
     TARGET_HEIGHT[type] / Math.max(size.y, 1e-4),
-    MAX_FOOTPRINT / Math.max(size.x, size.z, 1e-4),
+    footprint / Math.max(size.x, size.z, 1e-4),
   );
   content.scale.setScalar(scale);
   content.updateMatrixWorld(true);
@@ -217,6 +342,21 @@ function prepareModel(root) {
   return wrapper;
 }
 
+function warmDragon(root) {
+  root.traverse((child) => {
+    const list = child.material
+      ? (Array.isArray(child.material) ? child.material : [child.material])
+      : [];
+    for (const material of list) {
+      if (!material?.emissive) continue;
+      const glow = material.emissive.r + material.emissive.g + material.emissive.b;
+      if (glow < 0.05 && !material.emissiveMap) continue;
+      if (glow < 0.35 && material.emissiveMap) material.emissive.setRGB(1, 0.46, 0.16);
+      material.emissiveIntensity = Math.min(4.2, Math.max(2.2, (material.emissiveIntensity ?? 1) * 2.6));
+    }
+  });
+}
+
 function markShadows(object) {
   object.traverse((child) => {
     if (child.isMesh) {
@@ -238,7 +378,7 @@ function unicornMaterials() {
 function dragonMaterials() {
   return {
     body: physical(0x221824, { roughness: 0.4, metalness: 0.52, clearcoat: 0.28, sheen: 0.25, sheenColor: new THREE.Color(0x6a3044) }),
-    accent: physical(0xc4622a, { roughness: 0.38, metalness: 0.35, emissive: 0x7a2a10, emissiveIntensity: 0.35 }),
+    accent: physical(0xc4622a, { roughness: 0.38, metalness: 0.35, emissive: 0xff5a18, emissiveIntensity: 0.7 }),
     horn: physical(0x3a342c, { roughness: 0.34, metalness: 0.45 }),
     eye: new THREE.MeshStandardMaterial({ color: 0x2a0c04, emissive: 0xff5a18, emissiveIntensity: 0.9, roughness: 0.35 }),
     wing: physical(0x6e283c, { roughness: 0.52, metalness: 0.16, side: THREE.DoubleSide }),
