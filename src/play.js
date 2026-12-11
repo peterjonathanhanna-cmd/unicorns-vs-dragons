@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { BOARD_SURFACE, squareCenter } from './board.js';
 import { createEffects } from './effects.js';
 import { createMusic } from './music.js';
-import { pieceIconsEnabled, setPieceIcons, spawnPiece } from './pieces.js';
+import { faceOpponent, faceTravel, pieceIconsEnabled, playPieceClip, setPieceIcons, spawnPiece } from './pieces.js';
 import {
   applyAlg,
   createState,
@@ -13,6 +13,7 @@ import {
   status,
   toFen,
   unmake,
+  victor,
 } from './rules.js';
 
 const FILES = 'abcdefgh';
@@ -20,6 +21,9 @@ const PROMO = { q: 'queen', r: 'rook', b: 'bishop', n: 'knight' };
 const LETTER = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
 const ARC_MS = 420;
 const ARC_HEIGHT = 0.42;
+const RUN_MS = 760;
+// Head dips lowest near 70% of the head-butt. The stomp lands as the body comes down.
+const STRIKE_IMPACT = { attack: 0.7, stomp: 0.42 };
 
 let tick = () => {};
 let restoreCamera = () => {};
@@ -233,6 +237,7 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
 
   fitView = aimCamera;
   aimCamera();
+  syncBoard();
   refresh();
   return api;
 
@@ -394,10 +399,10 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
     busy = true;
     const token = epoch;
     refresh();
-    anim = startArc(result, () => {
+    anim = startArc(result, (taken) => {
       if (token !== epoch) return;
       anim = null;
-      settle(result);
+      settle(result, taken);
       busy = false;
       refresh();
       if (aiTurn()) askAi();
@@ -504,59 +509,130 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
 
   function startArc(result, done) {
     const mover = pieceOn(sqToAlg(result.from));
+    if (!mover) {
+      console.error('[chess] the moving piece is not on its square');
+      return () => done(false);
+    }
     const rook = result.rookFrom == null ? null : pieceOn(sqToAlg(result.rookFrom));
     const fromPos = mover.mesh.position.clone();
     const toPos = worldPos(result.to);
-    const rookFrom = rook ? rook.mesh.position.clone() : null;
-    const rookTo = rook ? worldPos(result.rookTo) : null;
+    const rookFromPos = rook ? rook.mesh.position.clone() : null;
+    const rookToPos = rook ? worldPos(result.rookTo) : null;
+    const animated = Boolean(mover.mesh.userData.mixer);
+    const strike = animated && result.captured ? strikeName(result) : null;
+    const travelMs = animated ? RUN_MS : ARC_MS;
+    if (animated) {
+      faceTravel(mover.mesh, fromPos, toPos);
+      playPieceClip(mover.mesh, 'run', { loop: true, fade: 0.2 });
+    }
+    if (rook && rook.mesh.userData.mixer) {
+      faceTravel(rook.mesh, rookFromPos, rookToPos);
+      playPieceClip(rook.mesh, 'run', { loop: true, fade: 0.2 });
+    }
     const t0 = performance.now();
+    let phase = 'travel';
+    let strikeStart = 0;
+    let strikeMs = 1000;
+    let impactAt = Infinity;
+    let taken = false;
+
     return (now) => {
-      const t = Math.min(1, (now - t0) / ARC_MS);
-      const ease = t * t * (3 - 2 * t);
-      mover.mesh.position.lerpVectors(fromPos, toPos, ease);
-      mover.mesh.position.y = BOARD_SURFACE + Math.sin(Math.PI * ease) * ARC_HEIGHT;
-      if (rook) {
-        rook.mesh.position.lerpVectors(rookFrom, rookTo, ease);
-        rook.mesh.position.y = BOARD_SURFACE;
+      if (phase === 'travel') {
+        const t = Math.min(1, (now - t0) / travelMs);
+        const ease = t * t * (3 - 2 * t);
+        mover.mesh.position.lerpVectors(fromPos, toPos, ease);
+        const hop = animated ? (strike ? 0.16 : 0.08) : ARC_HEIGHT;
+        mover.mesh.position.y = BOARD_SURFACE + Math.sin(Math.PI * ease) * hop;
+        if (rook) {
+          rook.mesh.position.lerpVectors(rookFromPos, rookToPos, ease);
+          rook.mesh.position.y = BOARD_SURFACE;
+        }
+        if (t < 1) return;
+        park(mover, toPos);
+        if (rook) {
+          park(rook, rookToPos);
+          restPose(rook);
+        }
+        if (!strike) {
+          if (!result.promo) restPose(mover);
+          done(false);
+          return;
+        }
+        phase = 'strike';
+        strikeStart = now;
+        const action = playPieceClip(mover.mesh, strike, { loop: false, fade: 0.18 });
+        strikeMs = (action ? action.getClip().duration : 1) * 1000;
+        impactAt = now + strikeMs * (STRIKE_IMPACT[strike] || 0.5);
+        return;
       }
-      if (t < 1) return;
-      mover.mesh.position.set(toPos.x, BOARD_SURFACE, toPos.z);
-      if (rook) rook.mesh.position.set(rookTo.x, BOARD_SURFACE, rookTo.z);
-      done();
+      park(mover, toPos);
+      if (!taken && now >= impactAt) {
+        taken = true;
+        takeVictim(result);
+      }
+      if (now - strikeStart < strikeMs - 40) return;
+      if (!result.promo) restPose(mover);
+      done(taken);
     };
   }
 
-  function settle(result) {
+  function strikeName(result) {
+    const victim = (result.captured || '').toLowerCase();
+    return victim === 'k' || victim === 'q' ? 'stomp' : 'attack';
+  }
+
+  function park(piece, pos) {
+    piece.mesh.position.set(pos.x, BOARD_SURFACE, pos.z);
+  }
+
+  function restPose(piece) {
+    if (!piece || !piece.mesh.userData.mixer) return;
+    faceOpponent(piece.mesh, piece.side);
+    playPieceClip(piece.mesh, 'idle', { loop: true, fade: 0.2 });
+  }
+
+  function settle(result, taken) {
     const mover = pieceOn(sqToAlg(result.from));
-    if (result.captured) {
-      const victim = pieceOn(sqToAlg(result.captureSq));
-      if (victim) {
-        const kind = victim.side === 'black' ? 'glitter' : 'explosion';
-        const at = victim.mesh.position.clone();
-        const index = pieces.indexOf(victim);
-        if (index >= 0) pieces.splice(index, 1);
-        const icon = victim.mesh.getObjectByName('piece-icon');
-        if (icon) victim.mesh.remove(icon);
-        if (effects.play(kind, at, victim.mesh)) api.lastEffect = kind;
-      }
+    if (result.captured && !taken) takeVictim(result);
+    if (result.rookFrom != null) {
+      const rook = pieceOn(sqToAlg(result.rookFrom));
+      if (rook) remember(rook, result.rookTo);
     }
-    if (result.rookFrom != null) remember(pieceOn(sqToAlg(result.rookFrom)), result.rookTo);
-    if (result.promo) {
+    if (result.promo && mover) {
       const file = result.to & 7;
       const rank = result.to >> 3;
       const side = mover.side;
       drop(mover);
       pieces.push(spawnPiece(scene, templates, PROMO[result.promo], side, file, rank));
-    } else {
+    } else if (mover) {
       remember(mover, result.to);
     }
+    syncBoard();
     if (wildResult(result)) {
       // Wild chess: the king fell, so the whole army behind it goes up.
       kingTaken = true;
-      wildWinner = game.turn === 'w' ? 'Unicorns' : 'Dragons';
+      const won = victor(game.turn);
+      wildWinner = won === 'w' ? 'Unicorns' : 'Dragons';
       startWipe();
       refresh();
     }
+  }
+
+  function takeVictim(result) {
+    const victim = pieceOn(sqToAlg(result.captureSq));
+    if (!victim) {
+      console.error(`[chess] nothing to capture on ${sqToAlg(result.captureSq)}`);
+      return;
+    }
+    const kind = victim.side === 'black' ? 'glitter' : 'explosion';
+    const at = victim.mesh.position.clone();
+    const index = pieces.indexOf(victim);
+    if (index >= 0) pieces.splice(index, 1);
+    const icon = victim.mesh.getObjectByName('piece-icon');
+    if (icon) victim.mesh.remove(icon);
+    const mixer = victim.mesh.userData.mixer;
+    if (mixer) mixer.stopAllAction();
+    if (effects.play(kind, at, victim.mesh)) api.lastEffect = kind;
   }
 
   function wildResult(result) {
@@ -580,7 +656,8 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
 
   function tickWipe(now) {
     if (!wipe || now < wipe.next) return;
-    const loser = game.turn === 'w' ? 'w' : 'b'; // the side whose king fell
+    // make() already passed the turn to the side whose king fell.
+    const loser = game.turn;
     const victims = [];
     for (const piece of pieces) {
       if (piece.side === (loser === 'w' ? 'white' : 'black')) victims.push(piece);
@@ -614,19 +691,62 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
   }
 
   function drop(piece) {
+    const mixer = piece.mesh.userData.mixer;
+    if (mixer) mixer.stopAllAction();
     scene.remove(piece.mesh);
     const index = pieces.indexOf(piece);
     if (index >= 0) pieces.splice(index, 1);
   }
 
   function rebuildPieces() {
-    while (pieces.length) scene.remove(pieces.pop().mesh);
+    while (pieces.length) {
+      const piece = pieces.pop();
+      const mixer = piece.mesh.userData.mixer;
+      if (mixer) mixer.stopAllAction();
+      scene.remove(piece.mesh);
+    }
     for (let index = 0; index < 64; index += 1) {
       const code = game.board[index];
       if (!code) continue;
       const side = code === code.toUpperCase() ? 'white' : 'black';
       pieces.push(spawnPiece(scene, templates, LETTER[code.toLowerCase()], side, index & 7, index >> 3));
     }
+    syncBoard();
+  }
+
+  function syncBoard() {
+    const problems = [];
+    const bySquare = new Map();
+    for (const piece of pieces) {
+      if (bySquare.has(piece.square)) problems.push(`two pieces claim ${piece.square}`);
+      bySquare.set(piece.square, piece);
+      const center = squareCenter(piece.file, piece.rank);
+      const mesh = piece.mesh;
+      if (Math.abs(mesh.position.x - center.x) > 0.05 || Math.abs(mesh.position.z - center.z) > 0.05) {
+        problems.push(`${piece.square} is off its square`);
+      }
+      if (mesh.userData.square !== piece.square || mesh.userData.type !== piece.type || mesh.userData.side !== piece.side) {
+        problems.push(`${piece.square} mesh label does not match the piece`);
+      }
+    }
+    for (let index = 0; index < 64; index += 1) {
+      const code = game.board[index];
+      const square = sqToAlg(index);
+      const piece = bySquare.get(square) || null;
+      bySquare.delete(square);
+      if (!code && piece) problems.push(`${square} is empty but a ${piece.side} ${piece.type} stands there`);
+      if (!code) continue;
+      const side = code === code.toUpperCase() ? 'white' : 'black';
+      const type = LETTER[code.toLowerCase()];
+      if (!piece) problems.push(`${square} should be a ${side} ${type}`);
+      else if (piece.side !== side || piece.type !== type) {
+        problems.push(`${square} should be a ${side} ${type}, not a ${piece.side} ${piece.type}`);
+      }
+    }
+    for (const piece of bySquare.values()) {
+      problems.push(`${piece.side} ${piece.type} on ${piece.square} is not on the board`);
+    }
+    if (problems.length) console.error(`[chess] board mismatch: ${problems.join(' | ')}`);
   }
 
   function pieceOn(square) {
@@ -767,7 +887,10 @@ export function attachPlay({ scene, camera, controls, dom, pieces, templates }) 
     if (kind === 'captured') bannerText = wildWinner ? `${wildWinner} win — the king fell!` : '';
     else if (kind === 'check') bannerText = 'Check';
     else if (kind === 'resigned') bannerText = quitBanner();
-    else if (kind === 'checkmate') bannerText = game.turn === 'w' ? 'Checkmate — dragons win' : 'Checkmate — unicorns win';
+    else if (kind === 'checkmate') {
+      const won = victor(game.turn);
+      bannerText = won === 'w' ? 'Checkmate — unicorns win' : 'Checkmate — dragons win';
+    }
     else if (kind === 'stalemate') bannerText = 'Stalemate';
     else if (kind === 'draw') bannerText = drawReason(game) === 'fifty' ? 'Draw — fifty moves' : 'Draw — repetition';
 

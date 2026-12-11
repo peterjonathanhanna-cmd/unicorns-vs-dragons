@@ -1,6 +1,11 @@
 import * as THREE from 'three';
+import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { BOARD_SURFACE, squareCenter } from './board.js';
 import { MODEL_YAW, PIECE_MODELS, PIECE_TYPES, TARGET_HEIGHT } from './config.js';
+
+// Clips stay off the template object. Cloning it JSON-copies userData and
+// would drop or explode the AnimationClips.
+const clipSets = new WeakMap();
 
 const FILES = 'abcdefgh';
 const BACK_RANK = ['rook', 'knight', 'bishop', 'queen', 'king', 'bishop', 'knight', 'rook'];
@@ -54,12 +59,18 @@ export async function loadTemplates(onProgress) {
     onProgress(done / jobs.length, label);
     let built;
     let fromGlb = false;
+    let clips = null;
     if (job.url) {
       try {
-        const root = await loadModel(job.url);
+        const gltf = await loadModel(job.url);
+        const root = gltf.scene;
         if (job.side === 'black') warmDragon(root);
         built = prepareModel(root);
         fromGlb = true;
+        // Dragons stay posed statues. Only the unicorn packs carry clips.
+        if (job.side === 'white' && gltf.animations && gltf.animations.length) {
+          clips = gltf.animations;
+        }
       } catch (error) {
         console.error(error);
         built = BUILDERS[job.side][job.type](materials[job.side]);
@@ -70,8 +81,10 @@ export async function loadTemplates(onProgress) {
         await new Promise((resolve) => requestAnimationFrame(resolve));
       }
     }
+    // Fit the bind pose. Mixers start later, on each piece, not on this template.
     const fitted = fitPiece(built, job.type);
     if (fromGlb) fitted.userData.model = 'glb';
+    if (clips && clips.length) clipSets.set(fitted, clips);
     templates[`${job.side}:${job.type}`] = fitted;
     done += 1;
     onProgress(done / jobs.length, label);
@@ -132,12 +145,16 @@ export function setPieceIcons(on, list) {
 }
 
 export function spawnPiece(scene, templates, type, side, file, rank) {
-  const mesh = templates[`${side}:${type}`].clone(true);
+  const template = templates[`${side}:${type}`];
+  const clips = clipSets.get(template);
+  // A plain clone leaves the skeleton pointing at the template's bones.
+  const mesh = clips ? cloneSkeleton(template) : template.clone(true);
   const { x, z } = squareCenter(file, rank);
   const square = `${FILES[file]}${rank + 1}`;
   mesh.position.set(x, BOARD_SURFACE, z);
-  mesh.rotation.y = side === 'white' ? Math.PI : 0;
-  mesh.userData = { type, side, file, rank, square, model: mesh.userData.model || 'procedural' };
+  mesh.userData = { type, side, file, rank, square, model: template.userData.model || 'procedural' };
+  if (clips) attachMixer(mesh, clips);
+  faceOpponent(mesh, side);
   mesh.updateMatrixWorld(true);
   const top = new THREE.Box3().setFromObject(mesh).max.y - mesh.position.y;
   const parentScale = mesh.getWorldScale(new THREE.Vector3()).y || 1;
@@ -190,6 +207,68 @@ function pieceIconMaterial(side, type) {
   });
   iconMaterials.set(key, material);
   return material;
+}
+
+export function tickPieces(list, delta) {
+  if (!(delta > 0)) return;
+  for (const piece of list) {
+    const mixer = piece.mesh.userData.mixer;
+    if (mixer) mixer.update(delta);
+  }
+}
+
+// Models face local +Z (nose ahead of the hips). atan2(dx, dz) yaws that axis
+// toward a destination. Opponent facing is the same formula: white looks -Z.
+export function faceTravel(mesh, from, to) {
+  const dx = to.x - from.x;
+  const dz = to.z - from.z;
+  if (dx * dx + dz * dz < 1e-8) return;
+  mesh.rotation.y = Math.atan2(dx, dz);
+}
+
+export function faceOpponent(mesh, side) {
+  mesh.rotation.y = side === 'white' ? Math.PI : 0;
+}
+
+export function playPieceClip(mesh, name, { loop = true, fade = 0.2 } = {}) {
+  const actions = mesh.userData.actions;
+  const next = actions && actions[name];
+  if (!next) return null;
+  const prev = mesh.userData.currentAction;
+  if (prev === next && next.isRunning()) return next;
+  next.reset();
+  next.enabled = true;
+  next.setEffectiveTimeScale(1);
+  next.setEffectiveWeight(1);
+  next.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
+  next.clampWhenFinished = !loop;
+  if (loop && name === 'idle') next.time = Math.random() * next.getClip().duration;
+  next.play();
+  if (prev && prev !== next) {
+    prev.fadeOut(fade);
+    next.fadeIn(fade);
+  }
+  mesh.userData.currentAction = next;
+  return next;
+}
+
+function attachMixer(mesh, clips) {
+  const mixer = new THREE.AnimationMixer(mesh);
+  const actions = {};
+  for (const clip of clips) actions[clip.name] = mixer.clipAction(clip);
+  mesh.userData.mixer = mixer;
+  mesh.userData.actions = actions;
+  mesh.traverse((child) => {
+    if (child.isSkinnedMesh) child.frustumCulled = false;
+  });
+  const idle = actions.idle;
+  if (!idle) return;
+  idle.setLoop(THREE.LoopRepeat, Infinity);
+  idle.play();
+  // Neighbours start mid-clip so the herd does not breathe in step.
+  idle.time = Math.random() * idle.getClip().duration;
+  mixer.update(0);
+  mesh.userData.currentAction = idle;
 }
 
 export function verifySetup(pieces, camera, controls) {
@@ -324,8 +403,7 @@ function fitPiece(content, type) {
 async function loadModel(url) {
   const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
   const loader = new GLTFLoader();
-  const gltf = await loader.loadAsync(url);
-  return gltf.scene;
+  return loader.loadAsync(url);
 }
 
 function prepareModel(root) {

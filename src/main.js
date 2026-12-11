@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { addBoard } from './board.js';
-import { loadTemplates, placeStartingPieces, verifySetup } from './pieces.js';
+import { loadTemplates, placeStartingPieces, tickPieces, verifySetup } from './pieces.js';
 import { attachPlay, finishFrame, prepareFrame, refit, tickPlay } from './play.js';
 
 const shot = new URLSearchParams(location.search).has('genex-shot');
@@ -67,12 +67,16 @@ window.__chess = attachPlay({
 });
 hideLoading();
 
+let lastFrame = performance.now();
 renderer.setAnimationLoop(() => {
   const now = performance.now();
+  const delta = Math.min(0.05, (now - lastFrame) / 1000);
+  lastFrame = now;
   driftMotes(motes, now * 0.001);
   prepareFrame(camera);
   controls.update();
   tickPlay(now);
+  tickPieces(pieces, delta);
   finishFrame(camera, now);
   renderer.render(scene, camera);
 });

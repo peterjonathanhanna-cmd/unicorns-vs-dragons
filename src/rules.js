@@ -105,6 +105,11 @@ export function status(state) {
   return check ? 'check' : 'playing';
 }
 
+// After a finishing move, `turn` is the side that lost. The other side won.
+export function victor(turn) {
+  return turn === 'w' ? 'b' : 'w';
+}
+
 export function drawReason(state) {
   if (status(state) !== 'draw') return null;
   if (state.half >= 100) return 'fifty';
