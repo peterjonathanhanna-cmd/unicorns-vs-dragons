@@ -1,7 +1,10 @@
 // Legal chess: moves, check, mate, stalemate, castling, en passant,
 // promotion, and threefold / fifty-move draws.
-// Wild mode: kings may walk into check or mate; the game ends only when a
-// king is actually captured, and no draws or castling rights apply.
+// Wild mode: the only exception is the king, who may step into check.
+// Every other piece, and castling, follows normal chess. If that leaves
+// no move, any non-castle pseudo-legal move is allowed so the side can
+// still play and the other side can take the king. No check or mate is
+// announced; the game ends only when a king is captured.
 
 export const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -22,7 +25,6 @@ export function createState(fen = START_FEN, wild = false) {
   state.reps = new Map();
   state.keyLog = [];
   state.wild = Boolean(wild);
-  if (state.wild) state.castle = 0; // no castling: the king may wander freely
   remember(state);
   return state;
 }
@@ -73,11 +75,16 @@ export function inCheck(state, white = state.turn === 'w') {
   return isAttacked(state.board, king, !white);
 }
 
-export function legalMoves(state, wild = state && state.wild) {
+export function legalMoves(state, wild = state && state.wild, ignoreCheck = false) {
   const pseudo = pseudoMoves(state);
+  // Teaching lessons pass ignoreCheck so a check does not freeze every other piece.
+  // Normal and wild chess leave this false and follow the path below unchanged.
+  if (ignoreCheck) return pseudo;
   const legal = [];
   for (const move of pseudo) {
-    if (wild) {
+    // A king step may walk into check. Castling is not a free king step.
+    const kingStep = move.moved === 'K' || move.moved === 'k';
+    if (wild && kingStep && move.rookFrom == null) {
       legal.push(move);
       continue;
     }
@@ -85,6 +92,10 @@ export function legalMoves(state, wild = state && state.wild) {
     const safe = !inCheck(state, state.turn === 'b');
     unmake(state, move);
     if (safe) legal.push(move);
+  }
+  // Boxed king, nothing answers the check: let the side move anyway.
+  if (wild && legal.length === 0) {
+    return pseudo.filter((move) => move.rookFrom == null);
   }
   return legal;
 }
@@ -96,7 +107,7 @@ export function legalAlgebraic(state, square) {
 }
 
 export function status(state) {
-  if (state.wild) return 'playing'; // kings may not be checked or mated
+  if (state.wild) return 'playing'; // never announce check, mate, stalemate, or a draw
   const check = inCheck(state);
   const moves = legalMoves(state);
   if (moves.length === 0) return check ? 'checkmate' : 'stalemate';
@@ -359,7 +370,6 @@ function castleMoves(state, index, moves) {
   const white = state.turn === 'w';
   const home = white ? 4 : 60;
   if (index !== home) return;
-  if (state.wild) return; // the king may never castle in wild chess
   if (isAttacked(state.board, home, !white)) return;
   const rights = white
     ? [[WK, 7, 6, 5, [5, 6]], [WQ, 0, 2, 3, [1, 2, 3]]]

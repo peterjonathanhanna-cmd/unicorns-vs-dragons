@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { isTouchDevice } from './config.js';
 
 export const BOARD_SURFACE = 0.16;
 
@@ -23,7 +24,7 @@ export function addBoard(scene, renderer) {
   woodMap.wrapT = THREE.RepeatWrapping;
   woodMap.repeat.set(2, 2);
 
-  const marble = new THREE.MeshPhysicalMaterial({
+  const marble = tileMaterial({
     map: marbleMap,
     color: 0xfff8f1,
     roughness: 0.22,
@@ -32,7 +33,7 @@ export function addBoard(scene, renderer) {
     clearcoatRoughness: 0.18,
     envMapIntensity: 0.7,
   });
-  const obsidian = new THREE.MeshPhysicalMaterial({
+  const obsidian = tileMaterial({
     map: obsidianMap,
     color: 0xb9c0cc,
     roughness: 0.16,
@@ -69,6 +70,13 @@ export function addBoard(scene, renderer) {
     metalness: 0.86,
     envMapIntensity: 0.8,
   });
+  rememberThemeMaterial(marble);
+  rememberThemeMaterial(obsidian);
+  rememberThemeMaterial(under);
+  rememberThemeMaterial(stone);
+  rememberThemeMaterial(stoneDark);
+  rememberThemeMaterial(wood);
+  rememberThemeMaterial(gold);
 
   const bed = new THREE.Mesh(new THREE.BoxGeometry(8.04, 0.08, 8.04), under);
   bed.position.y = 0.08;
@@ -123,8 +131,44 @@ export function addBoard(scene, renderer) {
   board.add(inlay);
 
   addLabels(board);
+  board.userData.materials = {
+    light: marble,
+    dark: obsidian,
+    under,
+    stone,
+    stoneDark,
+    wood,
+    gold,
+  };
   scene.add(board);
   return board;
+}
+
+function tileMaterial(look) {
+  const shared = {
+    map: look.map,
+    color: look.color,
+    roughness: look.roughness,
+    metalness: look.metalness,
+    envMapIntensity: look.envMapIntensity,
+  };
+  if (isTouchDevice()) return new THREE.MeshStandardMaterial(shared);
+  return new THREE.MeshPhysicalMaterial({
+    ...shared,
+    clearcoat: look.clearcoat,
+    clearcoatRoughness: look.clearcoatRoughness,
+  });
+}
+
+function rememberThemeMaterial(mat) {
+  mat.userData.themeDefault = {
+    color: mat.color.clone(),
+    roughness: mat.roughness,
+    metalness: mat.metalness,
+    map: mat.map || null,
+    emissive: mat.emissive.clone(),
+    emissiveIntensity: mat.emissiveIntensity || 0,
+  };
 }
 
 function addRing(group, innerHalf, outerHalf, y0, y1, material) {

@@ -1,0 +1,61 @@
+{
+  "name": "@genex-ai/embed-sdk",
+  "version": "0.39.0",
+  "description": "Player identity + durable game state for genex games \u2014 signed-in or guest play, per-player save slots, shared world state, soft-trust leaderboards, and shared collections and event streams.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "@genex-ai/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./sentry": {
+      "@genex-ai/source": "./src/sentry.ts",
+      "types": "./dist/sentry.d.ts",
+      "import": "./dist/sentry.js"
+    },
+    "./development": {
+      "types": "./dist/development.d.ts",
+      "browser": null,
+      "@genex-ai/source": "./src/development.ts",
+      "import": "./dist/development.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "check": "pnpm build && publint && attw --pack . --profile esm-only && node scripts/check-packed-types.mjs",
+    "check:packed-types": "node scripts/check-packed-types.mjs",
+    "prepack": "pnpm build && publint"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "peerDependencies": {
+    "@sentry/browser": "^10.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@sentry/browser": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.0",
+    "@genex/embed-protocol": "workspace:*",
+    "@sentry/browser": "^10.63.0",
+    "publint": "^0.3.0",
+    "tsup": "^8.0.0",
+    "typescript": "^5.8.0"
+  },
+  "repository": {
+      "type": "git",
+      "url": "git+https://github.com/genex-games/genex.git"
+  },
+  "license": "MIT"
+}

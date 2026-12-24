@@ -1,0 +1,121 @@
+{
+  "name": "@genex-ai/multiplayer",
+  "version": "0.17.21",
+  "description": "The multiplayer client wrapper + shared room schema for genex.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "@genex-ai/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./schema": {
+      "@genex-ai/source": "./src/schema.ts",
+      "types": "./dist/schema.d.ts",
+      "import": "./dist/schema.js"
+    },
+    "./protocol": {
+      "@genex-ai/source": "./src/protocol.ts",
+      "types": "./dist/protocol.d.ts",
+      "import": "./dist/protocol.js"
+    },
+    "./bridge": {
+      "@genex-ai/source": "./src/bridge.ts",
+      "types": "./dist/bridge.d.ts",
+      "import": "./dist/bridge.js"
+    },
+    "./bridge/authority": {
+      "@genex-ai/source": "./src/bridge-authority.ts",
+      "types": "./dist/bridge-authority.d.ts",
+      "import": "./dist/bridge-authority.js"
+    },
+    "./bridge/models": {
+      "@genex-ai/source": "./src/bridge-models.ts",
+      "types": "./dist/bridge-models.d.ts",
+      "import": "./dist/bridge-models.js"
+    },
+    "./authority": {
+      "@genex-ai/source": "./src/authority/index.ts",
+      "types": "./dist/authority/index.d.ts",
+      "import": "./dist/authority/index.js"
+    },
+    "./authority/module": {
+      "@genex-ai/source": "./src/authority/module.ts",
+      "types": "./dist/authority/module.d.ts",
+      "import": "./dist/authority/module.js"
+    },
+    "./authority/fast-udp": {
+      "@genex-ai/source": "./src/authority/fast-udp.ts",
+      "types": "./dist/authority/fast-udp.d.ts",
+      "import": "./dist/authority/fast-udp.js"
+    },
+    "./authority/fast-webtransport": {
+      "@genex-ai/source": "./src/authority/fast-webtransport.ts",
+      "types": "./dist/authority/fast-webtransport.d.ts",
+      "import": "./dist/authority/fast-webtransport.js"
+    },
+    "./world-fit": {
+      "@genex-ai/source": "./src/world-fit/index.ts",
+      "types": "./dist/world-fit/index.d.ts",
+      "import": "./dist/world-fit/index.js"
+    },
+    "./world-fit/three": {
+      "@genex-ai/source": "./src/world-fit/three.ts",
+      "types": "./dist/world-fit/three.d.ts",
+      "import": "./dist/world-fit/three.js"
+    },
+    "./bridge.global.js": "./dist/bridge.global.js",
+    "./bridge-authority.global.js": "./dist/bridge-authority.global.js",
+    "./bridge-models.global.js": "./dist/bridge-models.global.js"
+  },
+  "files": [
+    "dist",
+    "PROTOCOL.md",
+    "WORLD-SCENE.md",
+    "WORLD-GLTF.md"
+  ],
+  "scripts": {
+    "build": "tsup && tsup --config tsup.models.config.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --conditions=@genex-ai/source --test test/*.test.ts",
+    "check": "pnpm build && node --test test/authority-module.test.ts test/relay-surface.test.ts test/bridge-bundle.test.ts test/bridge-models-bundle.test.ts && publint && attw --pack . --profile esm-only --exclude-entrypoints ./bridge.global.js ./bridge-authority.global.js ./bridge-models.global.js",
+    "prepack": "pnpm build && publint"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@colyseus/schema": "^5.0.40",
+    "@colyseus/sdk": "^0.18.5"
+  },
+  "peerDependencies": {
+    "three": ">=0.160.0",
+    "@genex-ai/embed-sdk": ">=0.33.0"
+  },
+  "peerDependenciesMeta": {
+    "three": {
+      "optional": true
+    },
+    "@genex-ai/embed-sdk": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.0",
+    "@colyseus/core": "^0.18.18",
+    "@colyseus/uwebsockets-transport": "^0.18.4",
+    "@colyseus/ws-transport": "^0.18.4",
+    "@genex-ai/embed-sdk": "workspace:*",
+    "@genex-ai/physics": "file:../authority-host/vendor/genex-ai-physics-0.1.1.tgz",
+    "publint": "^0.3.0",
+    "tsup": "^8.0.0",
+    "typescript": "^5.8.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/genex-games/genex.git"
+  },
+  "license": "MIT"
+}

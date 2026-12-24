@@ -1,0 +1,29 @@
+{
+  "name": "unicorns-vs-dragons",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Unicorns vs Dragons - 3D chess. Open index.html through the play button for local play; npm run build makes the hosted copy in dist/.",
+  "scripts": {
+    "build": "node scripts/build-publish.mjs",
+    "test:online": "node scripts/online-test.mjs"
+  },
+  "dependencies": {
+    "@genex-ai/embed-sdk": "^0.39.0",
+    "@genex-ai/multiplayer": "^0.17.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "genex": {
+    "matchmaking": {
+      "preset": "private",
+      "winCondition": "firstToScore",
+      "config": {
+        "maxPlayers": 2,
+        "minPlayers": 2,
+        "scoreTarget": 1
+      }
+    }
+  }
+}

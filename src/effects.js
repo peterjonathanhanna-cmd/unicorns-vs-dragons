@@ -8,9 +8,13 @@ const STARS = 90;
 const DEBRIS = 42;
 const SMOKE = 28;
 const EMBERS = 36;
+const TRAIL = 110;
 
 const PINK = [0xff5fa2, 0xe090ff, 0xf0b429, 0xff8ec8, 0xc084fc, 0xf6c453];
 const ROCK = [0x4a3028, 0x2a2220, 0x5c2a22, 0x3a2a28];
+const RAINBOW = [0xff5fa2, 0xf0b429, 0x34d399, 0x60a5fa, 0xc084fc, 0xfb7185];
+const GOLD = [0xffe08a, 0xf6c453, 0xfff4c8, 0xe8cc94];
+const STYLES = ['plain', 'classic', 'rainbow', 'fire', 'stars', 'lightning'];
 
 export function createEffects(scene) {
   const dots = makePool(scene, new THREE.SphereGeometry(0.09, 7, 6), sparkleMaterial(), DOTS);
@@ -23,7 +27,14 @@ export function createEffects(scene) {
   debris.renderOrder = 4;
   const smoke = makePool(scene, new THREE.SphereGeometry(0.34, 8, 6), smokeMaterial(), SMOKE);
   const embers = makePool(scene, new THREE.SphereGeometry(0.1, 8, 6), additive(), EMBERS);
-  const pools = [dots, stars, debris, edges, smoke, embers];
+  const trails = makePool(scene, new THREE.SphereGeometry(0.07, 6, 5), additive(), TRAIL);
+  const rings = [];
+  for (let i = 0; i < 10; i += 1) rings.push(makeRing(scene));
+  const bolts = [];
+  for (let i = 0; i < 4; i += 1) bolts.push(makeBolt(scene));
+  popRing._rings = rings;
+  strikeBolt._bolts = bolts;
+  const pools = [dots, stars, debris, edges, smoke, embers, trails];
 
   const fireball = new THREE.Mesh(
     new THREE.SphereGeometry(0.85, 24, 18),
@@ -53,9 +64,11 @@ export function createEffects(scene) {
 
   const pinkLight = new THREE.PointLight(0xff5fa2, 0, 3.4, 2);
   const fireLight = new THREE.PointLight(0xff7a18, 0, 6.5, 2);
+  const zapLight = new THREE.PointLight(0xc8e8ff, 0, 8, 2);
   pinkLight.visible = false;
   fireLight.visible = false;
-  scene.add(pinkLight, fireLight);
+  zapLight.visible = false;
+  scene.add(pinkLight, fireLight, zapLight);
 
   const slots = {
     dot: fill(DOTS),
@@ -63,6 +76,7 @@ export function createEffects(scene) {
     debris: fill(DEBRIS),
     smoke: fill(SMOKE),
     ember: fill(EMBERS),
+    trail: fill(TRAIL),
   };
   const squashes = [];
   let lastTime = 0;
@@ -74,6 +88,9 @@ export function createEffects(scene) {
   let bus = null;
   let level = 0.85;
   let last = null;
+  let style = 'plain';
+  let followMesh = null;
+  let followAcc = 0;
 
   function play(kind, position, mesh) {
     if (kind !== 'glitter' && kind !== 'explosion') return false;
@@ -89,6 +106,31 @@ export function createEffects(scene) {
   }
 
   function burst(kind, origin) {
+    if (style === 'rainbow') {
+      burstRainbow(origin, kind);
+      return;
+    }
+    if (style === 'fire') {
+      burstFire(origin, kind);
+      return;
+    }
+    if (style === 'stars') {
+      burstStars(origin, kind);
+      return;
+    }
+    if (style === 'lightning') {
+      burstLightning(origin, kind);
+      return;
+    }
+    if (style === 'classic') {
+      burstClassic(kind, origin);
+      return;
+    }
+    // Nothing bought yet: a quiet spark, so a purchased effect reads as a change.
+    burstPlain(kind, origin);
+  }
+
+  function burstClassic(kind, origin) {
     if (kind === 'glitter') {
       spray(slots.dot, 150, origin, glitterDot);
       spray(slots.star, 72, origin, glitterStar);
@@ -112,6 +154,83 @@ export function createEffects(scene) {
     shakeFrom = performance.now();
     shakeUntil = shakeFrom + 480;
     boom();
+  }
+
+  function burstPlain(kind, origin) {
+    const at = origin.clone();
+    if (kind === 'glitter') {
+      spray(slots.dot, 42, at, plainDot);
+      flash(pinkLight, at, 0.1);
+      chime();
+      return;
+    }
+    at.y += 0.08;
+    spray(slots.smoke, 8, at, smokePuff);
+    spray(slots.debris, 6, at, debrisChunk);
+    flash(fireLight, at, 0.45);
+    boom();
+  }
+
+  function burstRainbow(origin) {
+    spray(slots.dot, 170, origin, rainbowDot);
+    spray(slots.star, 60, origin, rainbowStar);
+    popRing(origin, 0xff5fa2, 0.4, 2.6);
+    popRing(origin, 0x60a5fa, 0.55, 3.1);
+    flash(pinkLight, origin, 0.9);
+    chime();
+  }
+
+  function burstFire(origin) {
+    const at = origin.clone();
+    at.y += 0.18;
+    spray(slots.ember, 40, at, emberBit);
+    spray(slots.smoke, 16, at, smokePuff);
+    spray(slots.trail, 28, at, fireTrail);
+    fireball.position.copy(at);
+    core.position.copy(at);
+    fireball.visible = true;
+    core.visible = true;
+    fireball.scale.setScalar(1.05);
+    core.scale.setScalar(0.9);
+    fireball.material.opacity = 1;
+    core.material.opacity = 1;
+    flash(fireLight, at, 5.2);
+    shakeFrom = performance.now();
+    shakeUntil = shakeFrom + 360;
+    boom();
+  }
+
+  function burstStars(origin) {
+    spray(slots.star, 80, origin, goldStar);
+    spray(slots.dot, 90, origin, goldDot);
+    popRing(origin, 0xffe08a, 0.35, 2.2);
+    flash(pinkLight, origin, 0.55);
+    chime();
+  }
+
+  function burstLightning(origin) {
+    strikeBolt(origin);
+    spray(slots.ember, 24, origin, zapBit);
+    spray(slots.dot, 40, origin, zapBit);
+    flash(zapLight, origin, 7);
+    shakeFrom = performance.now();
+    shakeUntil = shakeFrom + 220;
+    zap();
+  }
+
+  function emitFollow(dt) {
+    if (!followMesh || style === 'classic' || style === 'plain') return;
+    followAcc += dt;
+    const rate = style === 'lightning' ? 0.045 : 0.028;
+    while (followAcc >= rate) {
+      followAcc -= rate;
+      const origin = followMesh.position.clone();
+      origin.y += 0.32;
+      if (style === 'rainbow') spray(slots.trail, 4, origin, rainbowTrail);
+      else if (style === 'fire') spray(slots.trail, 5, origin, fireTrail);
+      else if (style === 'stars') spray(slots.trail, 3, origin, starTrail);
+      else if (style === 'lightning') spray(slots.trail, 3, origin, zapTrail);
+    }
   }
 
   function tick(now) {
@@ -140,6 +259,11 @@ export function createEffects(scene) {
     write(edges, slots.debris, { scale: 1.16, tint: 0xff5a18 });
     write(smoke, slots.smoke);
     write(embers, slots.ember);
+    emitFollow(dt);
+    step(slots.trail, dt, now, false);
+    write(trails, slots.trail);
+    tickRings(dt);
+    tickBolts(dt);
 
     if (fireball.visible) {
       fireball.scale.setScalar(Math.min(2.5, fireball.scale.x + dt * 1.35));
@@ -154,6 +278,7 @@ export function createEffects(scene) {
     }
     fadeLight(pinkLight, dt * 4.5);
     fadeLight(fireLight, dt * 3.2);
+    fadeLight(zapLight, dt * 6.5);
   }
 
   function restoreCamera(camera) {
@@ -198,6 +323,19 @@ export function createEffects(scene) {
     return bus;
   }
 
+  function setStyle(next) {
+    style = STYLES.includes(next) ? next : 'plain';
+  }
+
+  function follow(mesh) {
+    followMesh = mesh || null;
+    followAcc = 0;
+  }
+
+  function unfollow() {
+    followMesh = null;
+  }
+
   return {
     play,
     tick,
@@ -206,8 +344,14 @@ export function createEffects(scene) {
     unlock,
     setMuted,
     setVolume,
+    setStyle,
+    follow,
+    unfollow,
     get last() {
       return last;
+    },
+    get style() {
+      return style;
     },
   };
 
@@ -235,6 +379,14 @@ export function createEffects(scene) {
     osc.start(t);
     osc.stop(t + 0.62);
     noiseBurst(t, 0.28, 400, 0.35);
+  }
+
+  function zap() {
+    if (muted || !audio) return;
+    const t = audio.currentTime;
+    noiseBurst(t, 0.12, 4200, 0.28);
+    tone(1400, t, 0.09, 0.12, 'square');
+    tone(90, t, 0.18, 0.22, 'sawtooth');
   }
 
   function tone(freq, when, length, volume, type) {
@@ -331,6 +483,13 @@ function spray(items, count, origin, init) {
   }
 }
 
+function plainDot(slot) {
+  glitterDot(slot);
+  slot.color.setHex(0xd5dee8);
+  slot.scale *= 0.62;
+  slot.life *= 0.6;
+}
+
 function glitterDot(slot) {
   const falling = Math.random() < 0.38;
   if (falling) {
@@ -361,6 +520,75 @@ function glitterStar(slot) {
   faceCamera(slot);
   slot.color.setHex(PINK[Math.floor(Math.random() * PINK.length)]);
   scatter(slot, 0.1, 1.15);
+}
+
+function rainbowDot(slot) {
+  glitterDot(slot);
+  slot.color.setHex(RAINBOW[Math.floor(Math.random() * RAINBOW.length)]);
+  slot.life = 1.4 + Math.random() * 0.7;
+}
+
+function rainbowStar(slot) {
+  glitterStar(slot);
+  slot.color.setHex(RAINBOW[Math.floor(Math.random() * RAINBOW.length)]);
+}
+
+function goldDot(slot) {
+  glitterDot(slot);
+  slot.color.setHex(GOLD[Math.floor(Math.random() * GOLD.length)]);
+  slot.gravity = 0.15;
+}
+
+function goldStar(slot) {
+  glitterStar(slot);
+  slot.color.setHex(GOLD[Math.floor(Math.random() * GOLD.length)]);
+  slot.scale *= 1.15;
+}
+
+function rainbowTrail(slot) {
+  launch(slot, 0.45, 0.75, 0.05, 0.25);
+  slot.gravity = 0.05;
+  slot.scale = 0.7 + Math.random() * 0.6;
+  slot.twinkle = 1;
+  slot.sparkle = true;
+  slot.color.setHex(RAINBOW[Math.floor(Math.random() * RAINBOW.length)]);
+  slot.vel.y += 0.2;
+}
+
+function fireTrail(slot) {
+  launch(slot, 0.4, 0.7, 0.08, 0.35);
+  slot.gravity = -0.4;
+  slot.scale = 0.9 + Math.random() * 0.9;
+  slot.twinkle = 0.3;
+  slot.color.setHex(Math.random() > 0.45 ? 0xff7a2a : 0xffe08a);
+  slot.vel.y += 0.45;
+}
+
+function starTrail(slot) {
+  launch(slot, 0.5, 0.9, 0.04, 0.2);
+  slot.gravity = 0.08;
+  slot.scale = 0.8 + Math.random() * 0.7;
+  slot.twinkle = 1;
+  slot.sparkle = true;
+  slot.color.setHex(GOLD[Math.floor(Math.random() * GOLD.length)]);
+}
+
+function zapBit(slot) {
+  launch(slot, 0.35, 0.7, 0.4, 1.6);
+  slot.gravity = 0.4;
+  slot.scale = 0.7 + Math.random() * 0.8;
+  slot.twinkle = 1;
+  slot.sparkle = true;
+  slot.color.setHex(Math.random() > 0.5 ? 0xe0f2ff : 0x7dd3fc);
+}
+
+function zapTrail(slot) {
+  launch(slot, 0.25, 0.45, 0.05, 0.3);
+  slot.gravity = 0;
+  slot.scale = 0.55 + Math.random() * 0.5;
+  slot.twinkle = 1;
+  slot.sparkle = true;
+  slot.color.setHex(0xc8e8ff);
 }
 
 function debrisChunk(slot) {
@@ -595,4 +823,118 @@ function starGeometry() {
   }
   shape.closePath();
   return new THREE.ShapeGeometry(shape);
+}
+
+function makeRing(scene) {
+  const mesh = new THREE.Mesh(
+    new THREE.RingGeometry(0.32, 0.46, 40),
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.visible = false;
+  mesh.frustumCulled = false;
+  mesh.userData.age = 0;
+  mesh.userData.life = 0.7;
+  mesh.userData.grow = 2.4;
+  scene.add(mesh);
+  return mesh;
+}
+
+function makeBolt(scene) {
+  const pos = new Float32Array(24);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const mat = new THREE.LineBasicMaterial({
+    color: 0xdbeafe,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  const line = new THREE.Line(geo, mat);
+  line.visible = false;
+  line.frustumCulled = false;
+  line.userData.age = 0;
+  line.userData.life = 0.28;
+  scene.add(line);
+  return { line, pos };
+}
+
+function popRing(origin, color, start, grow) {
+  const pool = popRing._rings;
+  if (!pool) return;
+  for (const mesh of pool) {
+    if (mesh.visible) continue;
+    mesh.position.copy(origin);
+    mesh.position.y = origin.y + 0.02;
+    mesh.material.color.setHex(color);
+    mesh.material.opacity = 0.9;
+    mesh.scale.setScalar(start);
+    mesh.userData.age = 0;
+    mesh.userData.life = 0.55 + Math.random() * 0.2;
+    mesh.userData.grow = grow;
+    mesh.visible = true;
+    return;
+  }
+}
+
+function tickRings(dt) {
+  const pool = popRing._rings;
+  if (!pool) return;
+  for (const mesh of pool) {
+    if (!mesh.visible) continue;
+    mesh.userData.age += dt;
+    const t = mesh.userData.age / mesh.userData.life;
+    mesh.scale.setScalar(mesh.scale.x + dt * mesh.userData.grow);
+    mesh.material.opacity = Math.max(0, 0.9 * (1 - t));
+    if (t >= 1) {
+      mesh.visible = false;
+      mesh.material.opacity = 0;
+    }
+  }
+}
+
+function strikeBolt(origin) {
+  const pool = strikeBolt._bolts;
+  if (!pool) return;
+  for (const bolt of pool) {
+    if (bolt.line.visible) continue;
+    const top = origin.clone();
+    top.y += 5.4;
+    const points = bolt.pos.length / 3;
+    for (let i = 0; i < points; i += 1) {
+      const t = i / (points - 1);
+      const wobble = (1 - t) * 0.45;
+      bolt.pos[i * 3] = top.x + (origin.x - top.x) * t + (Math.random() - 0.5) * wobble;
+      bolt.pos[i * 3 + 1] = top.y + (origin.y - top.y) * t;
+      bolt.pos[i * 3 + 2] = top.z + (origin.z - top.z) * t + (Math.random() - 0.5) * wobble;
+    }
+    bolt.line.geometry.attributes.position.needsUpdate = true;
+    bolt.line.material.opacity = 1;
+    bolt.line.userData.age = 0;
+    bolt.line.userData.life = 0.22;
+    bolt.line.visible = true;
+    return;
+  }
+}
+
+function tickBolts(dt) {
+  const pool = strikeBolt._bolts;
+  if (!pool) return;
+  for (const bolt of pool) {
+    if (!bolt.line.visible) continue;
+    bolt.line.userData.age += dt;
+    const t = bolt.line.userData.age / bolt.line.userData.life;
+    bolt.line.material.opacity = Math.max(0, 1 - t);
+    if (t >= 1) {
+      bolt.line.visible = false;
+      bolt.line.material.opacity = 0;
+    }
+  }
 }

@@ -1,11 +1,17 @@
 import * as THREE from 'three';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { BOARD_SURFACE, squareCenter } from './board.js';
-import { MODEL_YAW, PIECE_MODELS, PIECE_TYPES, TARGET_HEIGHT } from './config.js';
+import { DRAGON_HEIGHT, MODEL_YAW, PIECE_MODELS, PIECE_TYPES, TARGET_HEIGHT, UNICORN_HEIGHT, isTouchDevice } from './config.js';
 
 // Clips stay off the template object. Cloning it JSON-copies userData and
 // would drop or explode the AnimationClips.
 const clipSets = new WeakMap();
+// Per template: clip name -> lift samples that keep a dipping pose's
+// lowest vertex on the board. Sleep and the get-up clip are never sampled.
+const groundSets = new WeakMap();
+const GROUND_SAMPLES = 20;
+// Unicorns stay standing. These clips lie the body down or get it back up.
+const DROPPED_CLIPS = new Set(['sleep', 'wake']);
 
 const FILES = 'abcdefgh';
 const BACK_RANK = ['rook', 'knight', 'bishop', 'queen', 'king', 'bishop', 'knight', 'rook'];
@@ -15,6 +21,10 @@ const KING_FOOTPRINT = 0.95;
 // Clear of the self-check, which wants more than 0.04 between ranks.
 const KING_GAP = 0.1;
 const RANK_GAP = 0.06;
+// Rigged unicorns are long nose-to-tail and narrow. Width keeps MAX_FOOTPRINT,
+// length may reach a little into the neighbouring ranks.
+const UNICORN_LENGTH = 1.12;
+const SPILL_LENGTH = 1.14;
 
 const BUILDERS = {
   white: {
@@ -67,9 +77,12 @@ export async function loadTemplates(onProgress) {
         if (job.side === 'black') warmDragon(root);
         built = prepareModel(root);
         fromGlb = true;
-        // Dragons stay posed statues. Only the unicorn packs carry clips.
-        if (job.side === 'white' && gltf.animations && gltf.animations.length) {
-          clips = gltf.animations;
+        // Sleep and wake lie down, so they never become actions.
+        // Every rigged dragon, including queen and king, plays idle/rest/run/glide
+        // and attack/roar/flare.
+        if (gltf.animations && gltf.animations.length) {
+          clips = gltf.animations.filter((clip) => !DROPPED_CLIPS.has(clip.name));
+          if (!clips.length) clips = null;
         }
       } catch (error) {
         console.error(error);
@@ -82,7 +95,7 @@ export async function loadTemplates(onProgress) {
       }
     }
     // Fit the bind pose. Mixers start later, on each piece, not on this template.
-    const fitted = fitPiece(built, job.type);
+    const fitted = fitPiece(built, job.type, clips, job.side);
     if (fromGlb) fitted.userData.model = 'glb';
     if (clips && clips.length) clipSets.set(fitted, clips);
     templates[`${job.side}:${job.type}`] = fitted;
@@ -153,10 +166,10 @@ export function spawnPiece(scene, templates, type, side, file, rank) {
   const square = `${FILES[file]}${rank + 1}`;
   mesh.position.set(x, BOARD_SURFACE, z);
   mesh.userData = { type, side, file, rank, square, model: template.userData.model || 'procedural' };
-  if (clips) attachMixer(mesh, clips);
+  if (clips) attachMixer(mesh, clips, groundSets.get(template));
   faceOpponent(mesh, side);
   mesh.updateMatrixWorld(true);
-  const top = new THREE.Box3().setFromObject(mesh).max.y - mesh.position.y;
+  const top = pieceBounds(mesh, 4000).max.y - mesh.position.y;
   const parentScale = mesh.getWorldScale(new THREE.Vector3()).y || 1;
   const icon = new THREE.Sprite(pieceIconMaterial(side, type));
   icon.name = 'piece-icon';
@@ -209,12 +222,59 @@ function pieceIconMaterial(side, type) {
   return material;
 }
 
+const IDLE_MIX_STEP = 1 / 30;
+
 export function tickPieces(list, delta) {
   if (!(delta > 0)) return;
+  // Phones step idle herds at 30 Hz. A move, attack, or capture clip still
+  // advances every frame, and desktop keeps every piece on the full rate.
+  const throttleIdle = isTouchDevice();
   for (const piece of list) {
-    const mixer = piece.mesh.userData.mixer;
-    if (mixer) mixer.update(delta);
+    const mesh = piece.mesh;
+    const mixer = mesh.userData.mixer;
+    if (!mixer) continue;
+    const idle = mesh.userData.actions && mesh.userData.actions.idle;
+    const moving = !!(mesh.userData.persona && mesh.userData.persona.mode === 'busy');
+    const idleOnly = throttleIdle && !moving && mesh.userData.currentAction === idle && !!idle;
+    if (!idleOnly) {
+      mesh.userData._idleAcc = 0;
+      mixer.update(delta);
+      groundPiece(mesh);
+      continue;
+    }
+    const acc = (mesh.userData._idleAcc || 0) + delta;
+    if (acc < IDLE_MIX_STEP) {
+      mesh.userData._idleAcc = acc;
+      continue;
+    }
+    mesh.userData._idleAcc = 0;
+    mixer.update(acc);
+    groundPiece(mesh);
   }
+}
+
+// Blend each running clip's lift by its weight so cross-fades stay planted.
+export function groundPiece(mesh) {
+  const curves = mesh.userData.groundCurves;
+  const body = mesh.userData.body;
+  const actions = mesh.userData.actions;
+  if (!curves || !body || !actions) return;
+  let lift = 0;
+  let total = 0;
+  for (const name in actions) {
+    const curve = curves[name];
+    const action = actions[name];
+    if (!curve || !action.enabled || !action.isScheduled()) continue;
+    const weight = action.getEffectiveWeight();
+    if (!(weight > 0)) continue;
+    const duration = action.getClip().duration || 1;
+    const f = Math.min(1, Math.max(0, (action.time % (duration + 1e-6)) / duration)) * (curve.length - 1);
+    const i = Math.floor(f);
+    const value = i >= curve.length - 1 ? curve[curve.length - 1] : curve[i] + (curve[i + 1] - curve[i]) * (f - i);
+    lift += weight * value;
+    total += weight;
+  }
+  body.position.y = mesh.userData.baseY + (total > 0 ? lift / total : 0);
 }
 
 // Models face local +Z (nose ahead of the hips). atan2(dx, dz) yaws that axis
@@ -231,6 +291,7 @@ export function faceOpponent(mesh, side) {
 }
 
 export function playPieceClip(mesh, name, { loop = true, fade = 0.2 } = {}) {
+  if (DROPPED_CLIPS.has(name)) return null;
   const actions = mesh.userData.actions;
   const next = actions && actions[name];
   if (!next) return null;
@@ -252,10 +313,13 @@ export function playPieceClip(mesh, name, { loop = true, fade = 0.2 } = {}) {
   return next;
 }
 
-function attachMixer(mesh, clips) {
+function attachMixer(mesh, clips, curves) {
   const mixer = new THREE.AnimationMixer(mesh);
   const actions = {};
-  for (const clip of clips) actions[clip.name] = mixer.clipAction(clip);
+  for (const clip of clips) {
+    if (DROPPED_CLIPS.has(clip.name)) continue;
+    actions[clip.name] = mixer.clipAction(clip);
+  }
   mesh.userData.mixer = mixer;
   mesh.userData.actions = actions;
   mesh.traverse((child) => {
@@ -269,6 +333,12 @@ function attachMixer(mesh, clips) {
   idle.time = Math.random() * idle.getClip().duration;
   mixer.update(0);
   mesh.userData.currentAction = idle;
+  if (curves) {
+    mesh.userData.groundCurves = curves;
+    mesh.userData.body = mesh.children[0];
+    mesh.userData.baseY = mesh.children[0].position.y;
+    groundPiece(mesh);
+  }
 }
 
 export function verifySetup(pieces, camera, controls) {
@@ -296,9 +366,10 @@ export function verifySetup(pieces, camera, controls) {
       errors.push(`${piece.square} does not face the opponent`);
     }
 
-    const box = new THREE.Box3().setFromObject(piece.mesh);
+    const box = pieceBounds(piece.mesh, 4000);
     const size = box.getSize(new THREE.Vector3());
-    if (size.x > 0.96 || size.z > 0.96) {
+    const long = isRigged(piece.mesh) ? SPILL_LENGTH : 0.96;
+    if (Math.min(size.x, size.z) > 0.96 || Math.max(size.x, size.z) > long) {
       errors.push(`${piece.square} spills out of its square`);
     }
     if (Math.abs(box.min.y - BOARD_SURFACE) > 0.02) {
@@ -355,7 +426,43 @@ export function verifySetup(pieces, camera, controls) {
 
 function pieceHeight(holder) {
   holder.updateMatrixWorld(true);
-  return new THREE.Box3().setFromObject(holder).getSize(new THREE.Vector3()).y;
+  return pieceBounds(holder).getSize(new THREE.Vector3()).y;
+}
+
+function isRigged(object) {
+  let found = false;
+  object.traverse((child) => { if (child.isSkinnedMesh) found = true; });
+  return found;
+}
+
+// Box3.setFromObject caches a skinned mesh's box in whatever pose it first saw
+// (the bind pose here). Skin the vertices in the pose actually on screen.
+const _vertex = new THREE.Vector3();
+export function pieceBounds(object, maxSamples = Infinity) {
+  if (!isRigged(object)) return new THREE.Box3().setFromObject(object);
+  const box = new THREE.Box3();
+  object.updateMatrixWorld(true);
+  object.traverse((child) => {
+    if (!child.isMesh) return;
+    const pos = child.geometry && child.geometry.attributes.position;
+    if (!pos) return;
+    if (child.isSkinnedMesh) child.skeleton.update();
+    const step = Math.max(1, Math.floor(pos.count / maxSamples));
+    for (let i = 0; i < pos.count; i += step) {
+      child.getVertexPosition(i, _vertex);
+      box.expandByPoint(_vertex.applyMatrix4(child.matrixWorld));
+    }
+  });
+  return box;
+}
+
+// Measure a rigged piece in the idle pose at t = 0, the pose it stands in.
+function poseForFit(content, clips) {
+  const clip = clips.find((item) => item.name === 'idle') || clips[0];
+  const mixer = new THREE.AnimationMixer(content);
+  mixer.clipAction(clip).play();
+  mixer.update(0);
+  content.updateMatrixWorld(true);
 }
 
 function capHeight(holder, maxHeight) {
@@ -380,10 +487,11 @@ function enforceHeightOrder(templates, side) {
   capHeight(holder('pawn'), minorH - RANK_GAP);
 }
 
-function fitPiece(content, type) {
+function fitPiece(content, type, clips, side) {
   const holder = new THREE.Group();
   holder.add(content);
   markShadows(content);
+  if (clips && clips.length && isRigged(content)) return fitRigged(holder, content, type, clips, side);
   content.updateMatrixWorld(true);
   let box = new THREE.Box3().setFromObject(content);
   const size = box.getSize(new THREE.Vector3());
@@ -398,6 +506,58 @@ function fitPiece(content, type) {
   const center = box.getCenter(new THREE.Vector3());
   content.position.set(-center.x, -box.min.y, -center.z);
   return holder;
+}
+
+function fitRigged(holder, content, type, clips, side) {
+  const heights = side === 'black' ? DRAGON_HEIGHT : UNICORN_HEIGHT;
+  poseForFit(content, clips);
+  let box = pieceBounds(holder);
+  const size = box.getSize(new THREE.Vector3());
+  const factor = Math.min(
+    heights[type] / Math.max(size.y, 1e-4),
+    MAX_FOOTPRINT / Math.max(Math.min(size.x, size.z), 1e-4),
+    UNICORN_LENGTH / Math.max(size.x, size.z, 1e-4),
+  );
+  content.scale.multiplyScalar(factor);
+  // Twice: the second pass only mops up float error.
+  for (let pass = 0; pass < 2; pass += 1) {
+    box = pieceBounds(holder);
+    const center = box.getCenter(new THREE.Vector3());
+    content.position.x -= center.x;
+    content.position.z -= center.z;
+    content.position.y -= box.min.y;
+    content.updateMatrixWorld(true);
+  }
+  groundSets.set(holder, groundCurves(holder, content, clips));
+  poseForFit(content, clips);
+  holder.userData.rigged = true;
+  return holder;
+}
+
+function groundCurves(holder, content, clips) {
+  const mixer = new THREE.AnimationMixer(content);
+  const curves = {};
+  for (const clip of clips) {
+    if (DROPPED_CLIPS.has(clip.name)) continue;
+    const action = mixer.clipAction(clip);
+    const samples = new Float32Array(GROUND_SAMPLES + 1);
+    let any = false;
+    for (let s = 0; s <= GROUND_SAMPLES; s += 1) {
+      mixer.stopAllAction();
+      action.reset();
+      action.play();
+      action.time = (s / GROUND_SAMPLES) * clip.duration * 0.9999;
+      mixer.update(0);
+      const low = pieceBounds(holder, 2500).min.y;
+      // Only lift. A clip that leaves the ground (a kick) keeps its hop.
+      samples[s] = low < -0.004 ? -low : 0;
+      if (samples[s] > 0) any = true;
+    }
+    if (any) curves[clip.name] = samples;
+  }
+  mixer.stopAllAction();
+  mixer.uncacheRoot(content);
+  return curves;
 }
 
 async function loadModel(url) {
@@ -439,7 +599,7 @@ function markShadows(object) {
   object.traverse((child) => {
     if (child.isMesh) {
       child.castShadow = true;
-      child.receiveShadow = true;
+      child.receiveShadow = false;
     }
   });
 }

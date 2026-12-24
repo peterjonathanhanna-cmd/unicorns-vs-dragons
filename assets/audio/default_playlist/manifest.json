@@ -1,0 +1,55 @@
+{
+  "id": "default",
+  "title": "Hall playlist",
+  "bitrate": "64kbps mono",
+  "tracks": [
+    {
+      "file": "01.mp3",
+      "title": "Twinkle, Twinkle, Little Star — Variation A"
+    },
+    {
+      "file": "02.mp3",
+      "title": "Twinkle, Twinkle, Little Star — Variation B"
+    },
+    {
+      "file": "03.mp3",
+      "title": "Twinkle, Twinkle, Little Star — Variation C"
+    },
+    {
+      "file": "04.mp3",
+      "title": "Twinkle, Twinkle, Little Star — Variation D"
+    },
+    {
+      "file": "05.mp3",
+      "title": "London Bridge"
+    },
+    {
+      "file": "06.mp3",
+      "title": "French Children's Song"
+    },
+    {
+      "file": "07.mp3",
+      "title": "Lightly Row"
+    },
+    {
+      "file": "08.mp3",
+      "title": "Cuckoo"
+    },
+    {
+      "file": "09.mp3",
+      "title": "The Honeybee"
+    },
+    {
+      "file": "10.mp3",
+      "title": "Lightly Row (reprise)"
+    },
+    {
+      "file": "16.mp3",
+      "title": "Go Tell Aunt Rhody"
+    },
+    {
+      "file": "17.mp3",
+      "title": "Mary Had a Little Lamb"
+    }
+  ]
+}

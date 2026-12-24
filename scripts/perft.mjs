@@ -12,6 +12,7 @@ import {
   toFen,
   victor,
 } from '../src/rules.js';
+import { chooseMove } from '../src/ai.worker.js';
 
 const failures = [];
 
@@ -111,8 +112,18 @@ check('wild never says check', status(intoWild), 'playing');
 const intoNormal = createState('4r3/8/8/8/8/8/8/4K3 w - - 0 1', false);
 check('normal stays off the rook file', legalAlgebraic(intoNormal, 'e1').some((move) => move.to === 'e2'), false);
 
+check('wild keeps castling rights', toFen(createState(undefined, true)).includes(' KQkq '), true);
 const wildCastle = createState('r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1', true);
-check('wild cannot castle', legalAlgebraic(wildCastle, 'e1').some((move) => move.to === 'g1' || move.to === 'c1'), false);
+const wildCastleTos = legalAlgebraic(wildCastle, 'e1').map((move) => move.to);
+check('wild castle kingside', wildCastleTos.includes('g1'), true);
+check('wild castle queenside', wildCastleTos.includes('c1'), true);
+const wildThrough = createState('r3k2r/8/8/8/8/5r2/8/R3K2R w KQkq - 0 1', true);
+const wildThroughTos = legalAlgebraic(wildThrough, 'e1').map((move) => move.to);
+check('wild no castle through check', wildThroughTos.includes('g1'), false);
+check('wild queenside still open', wildThroughTos.includes('c1'), true);
+const wildInCheck = createState('4r3/8/8/8/8/8/8/R3K2R w KQ - 0 1', true);
+check('wild no castle while in check', legalAlgebraic(wildInCheck, 'e1').some((move) => move.to === 'g1'), false);
+check('wild king still steps into that check', legalAlgebraic(wildInCheck, 'e1').some((move) => move.to === 'e2'), true);
 
 const beside = createState('8/8/4k3/8/4K3/8/8/8 w - - 0 1', false);
 check('normal king does not step beside the other', legalAlgebraic(beside, 'e4').some((move) => move.to === 'e5'), false);
@@ -125,6 +136,60 @@ check('wild continues after the king falls', status(wildCap), 'playing');
 check('wild capturer won', victor(wildCap.turn), 'w');
 check('captured king is gone', wildCap.board[algToSq('e5')], 'K');
 check('wild has no checkmate status', status(wildCap) === 'check' || status(wildCap) === 'checkmate', false);
+
+function playLine(state, line, label) {
+  for (const [from, to] of line) {
+    const played = applyAlg(state, from, to);
+    if (!played || played.needsPromo) failures.push(`${label} stopped at ${from}${to}`);
+  }
+}
+
+const bb5 = createState(undefined, true);
+playLine(bb5, [['e2', 'e4'], ['d7', 'd6'], ['f1', 'b5']], 'wild bishop check');
+check('wild a6 is not legal', legalAlgebraic(bb5, 'a7').some((move) => move.to === 'a6'), false);
+check('wild c6 blocks', legalAlgebraic(bb5, 'c7').some((move) => move.to === 'c6'), true);
+check('wild bishop d7', legalAlgebraic(bb5, 'c8').some((move) => move.to === 'd7'), true);
+check('wild king may step onto the check', legalAlgebraic(bb5, 'e8').some((move) => move.to === 'd7'), true);
+check('wild king does not take his own pawn', legalAlgebraic(bb5, 'e8').some((move) => move.to === 'e7'), false);
+check('wild king does not take his own queen', legalAlgebraic(bb5, 'e8').some((move) => move.to === 'd8'), false);
+check('wild a6 rejected', applyAlg(bb5, 'a7', 'a6'), null);
+check('wild c6 accepted', Boolean(applyAlg(bb5, 'c7', 'c6')), true);
+
+const normalBb = createState();
+playLine(normalBb, [['e2', 'e4'], ['d7', 'd6'], ['f1', 'b5']], 'normal bishop check');
+check('normal king stays off the check line', legalAlgebraic(normalBb, 'e8').some((move) => move.to === 'd7'), false);
+check('normal a6 rejected', applyAlg(normalBb, 'a7', 'a6'), null);
+check('normal c6 accepted', Boolean(applyAlg(normalBb, 'c7', 'c6')), true);
+
+const pinned = createState('k3r3/8/8/8/8/8/4Q3/4K3 w - - 0 1', true);
+check('wild pinned queen cannot leave the file', legalAlgebraic(pinned, 'e2').some((move) => move.to === 'd3'), false);
+check('wild pinned queen may stay on the file', legalAlgebraic(pinned, 'e2').some((move) => move.to === 'e4'), true);
+const pinnedNormal = createState('k3r3/8/8/8/8/8/4Q3/4K3 w - - 0 1', false);
+check('normal pin unchanged', legalAlgebraic(pinnedNormal, 'e2').some((move) => move.to === 'd3'), false);
+
+const boxed = createState('7k/8/8/8/8/8/PPn5/KN6 w - - 0 1', true);
+const boxedNormal = createState('7k/8/8/8/8/8/PPn5/KN6 w - - 0 1', false);
+check('boxed king is mate in normal chess', status(boxedNormal), 'checkmate');
+check('wild boxed king is not announced mate', status(boxed), 'playing');
+const boxedMoves = legalAlgebraic(boxed);
+check('wild boxed falls back to a pawn push', boxedMoves.some((move) => move.from === 'a2' && move.to === 'a3'), true);
+const boxedAi = chooseMove(toFen(boxed), boxed.keyLog, 50, () => 0, 'very-easy', true);
+check('wild ai still moves when the king is boxed', Boolean(boxedAi && boxedMoves.some((move) => move.from === boxedAi.from && move.to === boxedAi.to)), true);
+
+const wildFools = createState(undefined, true);
+playLine(wildFools, [['f2', 'f3'], ['e7', 'e5'], ['g2', 'g4'], ['d8', 'h4']], 'wild fools');
+const foolsMoves = legalAlgebraic(wildFools).map((move) => `${move.from}${move.to}`);
+check('wild fools only Kf2', foolsMoves.join(','), 'e1f2');
+check('wild fools is not check', status(wildFools), 'playing');
+const foolsAi = chooseMove(toFen(wildFools), wildFools.keyLog, 50, () => 0, 'very-easy', true);
+check('wild ai plays Kf2', Boolean(foolsAi && foolsAi.from === 'e1' && foolsAi.to === 'f2'), true);
+check('wild Kf2 played', Boolean(applyAlg(wildFools, 'e1', 'f2')), true);
+check('wild no check after Kf2', status(wildFools), 'playing');
+const tookKing = applyAlg(wildFools, 'h4', 'f2');
+check('queen captured the king', Boolean(tookKing && tookKing.captured === 'K'), true);
+check('wild still playing after the king fell', status(wildFools), 'playing');
+check('wild fools winner is black', victor(wildFools.turn), 'b');
+check('wild fools never checkmate', status(wildFools) === 'check' || status(wildFools) === 'checkmate', false);
 
 const repeat = createState();
 const dance = [

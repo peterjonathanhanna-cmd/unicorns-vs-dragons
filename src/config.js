@@ -13,7 +13,47 @@ export const TARGET_HEIGHT = {
   pawn: 0.61,
 };
 
+// Rigged pieces, measured from skinned vertices in the idle pose.
+// Unicorns: pawn 0.62, rook/knight 0.80, bishop 0.88, queen 0.97, king 1.15.
+// Dragons share those ranks. The dragon queen stands at 0.95 and the dragon
+// king at 1.15, same idle-pose fit as the other rigged dragons.
+export const UNICORN_HEIGHT = {
+  king: 1.15,
+  queen: 0.97,
+  bishop: 0.88,
+  knight: 0.8,
+  rook: 0.8,
+  pawn: 0.62,
+};
+
+export const DRAGON_HEIGHT = {
+  king: 1.15,
+  queen: 0.95,
+  bishop: 0.88,
+  knight: 0.8,
+  rook: 0.8,
+  pawn: 0.62,
+};
+
 export const MODEL_YAW = 0;
+
+// Phones and tablets. Each browser global is checked first so a Node test
+// can import this module when window or navigator does not exist.
+export function isTouchDevice() {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  try {
+    const coarse = typeof window.matchMedia === 'function'
+      && window.matchMedia('(pointer: coarse)').matches;
+    const userAgent = typeof navigator.userAgent === 'string' ? navigator.userAgent : '';
+    const mobileUa = /Mobi|Android|iPad|iPhone|Tablet/i.test(userAgent);
+    const screen = window.screen;
+    const shortSide = screen ? Math.min(screen.width, screen.height) : Infinity;
+    const smallTouch = navigator.maxTouchPoints > 1 && shortSide <= 1024;
+    return !!(coarse || mobileUa || smallTouch);
+  } catch {
+    return false;
+  }
+}
 
 export const PIECE_MODELS = {
   white: {

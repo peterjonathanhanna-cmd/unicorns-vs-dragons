@@ -2,19 +2,33 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { addBoard } from './board.js';
+import { isTouchDevice } from './config.js';
 import { loadTemplates, placeStartingPieces, tickPieces, verifySetup } from './pieces.js';
 import { attachPlay, finishFrame, prepareFrame, refit, tickPlay } from './play.js';
 
 const shot = new URLSearchParams(location.search).has('genex-shot');
+const touchDevice = isTouchDevice();
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+function cappedPixelRatio() {
+  const ratio = window.devicePixelRatio || 1;
+  if (touchDevice) {
+    const shortSide = Math.min(window.innerWidth, window.innerHeight);
+    return Math.min(ratio, shortSide <= 600 ? 1 : 1.25);
+  }
+  return Math.min(ratio, 2);
+}
+
+const renderer = new THREE.WebGLRenderer({
+  antialias: !touchDevice,
+  powerPreference: 'high-performance',
+});
+renderer.setPixelRatio(cappedPixelRatio());
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.02;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -52,6 +66,7 @@ window.__chess = { scene, camera, pieces };
 
 layout();
 window.addEventListener('resize', layout);
+bindMenuToggle();
 
 const templates = await loadTemplates(setProgress);
 pieces.push(...placeStartingPieces(scene, templates));
@@ -82,12 +97,15 @@ renderer.setAnimationLoop(() => {
 });
 
 function addLights(scene) {
-  scene.add(new THREE.HemisphereLight(0xc9c2e4, 0x3a2618, 0.55));
+  const hemi = new THREE.HemisphereLight(0xc9c2e4, 0x3a2618, 0.55);
+  hemi.name = 'light-hemi';
+  scene.add(hemi);
 
   const key = new THREE.DirectionalLight(0xffd2a8, 2.45);
+  key.name = 'light-key';
   key.position.set(5.2, 11, 7.2);
   key.castShadow = true;
-  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.mapSize.set(1024, 1024);
   key.shadow.camera.near = 2;
   key.shadow.camera.far = 30;
   key.shadow.camera.left = -9;
@@ -100,20 +118,24 @@ function addLights(scene) {
   scene.add(key, key.target);
 
   const rim = new THREE.DirectionalLight(0x93b4ff, 1.45);
+  rim.name = 'light-rim';
   rim.position.set(-6.5, 6.2, -7.4);
   scene.add(rim);
 
   const fill = new THREE.DirectionalLight(0xffe6cc, 0.32);
+  fill.name = 'light-fill';
   fill.position.set(-3.2, 3.4, 6);
   scene.add(fill);
 
   // Warm light in front of the dragon rank, so the dark models pick up
   // without lifting the unicorns on the near side.
   const dragonRim = new THREE.DirectionalLight(0xffb48a, 1.15);
+  dragonRim.name = 'light-dragon-rim';
   dragonRim.position.set(-1.6, 4.4, -8.2);
   scene.add(dragonRim);
   // In front of the dragon rank only. Distance dies before the unicorns.
   const dragonFill = new THREE.PointLight(0xff9a55, 46, 4.8, 2);
+  dragonFill.name = 'light-dragon-fill';
   dragonFill.position.set(0, 2.05, -2.55);
   scene.add(dragonFill);
 }
@@ -128,6 +150,8 @@ function addEnvironment(renderer, scene) {
 }
 
 function addHall(scene) {
+  const hall = new THREE.Group();
+  hall.name = 'hall';
   const stone = new THREE.MeshStandardMaterial({
     color: 0x17141c,
     roughness: 0.9,
@@ -138,7 +162,7 @@ function addHall(scene) {
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = -0.02;
   floor.receiveShadow = true;
-  scene.add(floor);
+  hall.add(floor);
 
   const shaft = new THREE.CylinderGeometry(0.26, 0.34, 7.2, 8);
   const capGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.16, 8);
@@ -158,11 +182,11 @@ function addHall(scene) {
     cap.position.y = 7.2;
     group.add(pillar, cap);
     group.position.set(x, 0, z);
-    scene.add(group);
+    hall.add(group);
 
     const brazier = new THREE.PointLight(0xffb070, 0.7, 8, 2);
     brazier.position.set(Math.cos(angle) * 8.2, 1.3, Math.sin(angle) * 8.2);
-    scene.add(brazier);
+    hall.add(brazier);
   }
 
   const count = 70;
@@ -178,7 +202,8 @@ function addHall(scene) {
     geo,
     new THREE.PointsMaterial({
       color: 0xffe2b8,
-      size: 0.035,
+      map: moteSprite(),
+      size: 0.08,
       transparent: true,
       opacity: 0.55,
       depthWrite: false,
@@ -186,8 +211,30 @@ function addHall(scene) {
     }),
   );
   motes.userData.base = positions.slice();
-  scene.add(motes);
+  hall.add(motes);
+  scene.add(hall);
   return motes;
+}
+
+function moteSprite() {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const gradient = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  gradient.addColorStop(0, 'rgba(255,255,255,0.95)');
+  gradient.addColorStop(0.42, 'rgba(255,255,255,0.4)');
+  gradient.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, size, size);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.generateMipmaps = false;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
 }
 
 function driftMotes(motes, time) {
@@ -202,17 +249,54 @@ function driftMotes(motes, time) {
 function layout() {
   const panel = document.getElementById('panel');
   const narrow = window.innerWidth < 760;
-  const barW = !narrow && panel ? panel.offsetWidth : 0;
-  const barH = narrow && panel ? panel.offsetHeight : 0;
+  // A collapsed menu is position:fixed, so offsetWidth stays 280px while it
+  // slides away. Ignore it or the board keeps the old letterbox.
+  const collapsed = document.body.classList.contains('menu-collapsed');
+  const barW = !collapsed && !narrow && panel ? panel.offsetWidth : 0;
+  const barH = !collapsed && narrow && panel ? panel.offsetHeight : 0;
   const width = Math.max(1, window.innerWidth - barW);
   const height = Math.max(1, window.innerHeight - barH);
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
+  renderer.setPixelRatio(cappedPixelRatio());
   renderer.setSize(width, height);
   renderer.domElement.style.position = 'absolute';
   renderer.domElement.style.left = '0';
   renderer.domElement.style.top = '0';
   refit();
+}
+
+function bindMenuToggle() {
+  const panel = document.getElementById('panel');
+  const minBtn = document.getElementById('panel-min');
+  const reopenBtn = document.getElementById('menu-reopen');
+  if (!panel || !minBtn || !reopenBtn) return;
+
+  let settleTimer = 0;
+  const settle = () => {
+    window.clearTimeout(settleTimer);
+    // 220ms CSS slide, plus a beat so the resize runs after the transition.
+    settleTimer = window.setTimeout(layout, 280);
+  };
+
+  const setCollapsed = (collapsed) => {
+    document.body.classList.toggle('menu-collapsed', collapsed);
+    panel.setAttribute('aria-hidden', collapsed ? 'true' : 'false');
+    if (collapsed) panel.setAttribute('inert', '');
+    else panel.removeAttribute('inert');
+    minBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    reopenBtn.hidden = !collapsed;
+    reopenBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    layout();
+    settle();
+  };
+
+  panel.addEventListener('transitionend', (event) => {
+    if (event.target !== panel || event.propertyName !== 'transform') return;
+    layout();
+  });
+  minBtn.addEventListener('click', () => setCollapsed(true));
+  reopenBtn.addEventListener('click', () => setCollapsed(false));
 }
 
 function setProgress(ratio, label) {

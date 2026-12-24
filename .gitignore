@@ -3,7 +3,10 @@ export/
 .studio/
 node_modules
 .git.studio-backup
-dist/
+/dist/
 output/
 .env
 .playwright-cli/
+.genex/
+.env.*
+!.env.example

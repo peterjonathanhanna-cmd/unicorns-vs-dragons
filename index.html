@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Unicorns vs Dragons</title>
+  <link rel="icon" href="./cover.ico" type="image/x-icon" />
   <style>
     html, body {
       margin: 0;
@@ -79,6 +80,62 @@
       border-left: 1px solid rgba(232, 204, 148, 0.5);
       box-shadow: -16px 0 40px rgba(0, 0, 0, 0.35);
       font-family: Palatino Linotype, Palatino, Georgia, serif;
+      transition: transform 0.22s ease, opacity 0.22s ease, visibility 0s linear 0s;
+    }
+    #panel-head {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    #panel-head h1 { flex: 1; min-width: 0; }
+    #panel-min {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      min-width: 44px;
+      min-height: 44px;
+      padding: 6px 10px;
+      font-size: 14px;
+      line-height: 1;
+      white-space: nowrap;
+    }
+    #menu-reopen {
+      position: fixed;
+      right: max(14px, env(safe-area-inset-right, 0px));
+      bottom: max(14px, env(safe-area-inset-bottom, 0px));
+      z-index: 5;
+      min-width: 44px;
+      min-height: 44px;
+      padding: 10px 18px;
+      font-family: Palatino Linotype, Palatino, Georgia, serif;
+      font-size: 16px;
+      line-height: 1;
+      color: #fff1cf;
+      background: linear-gradient(180deg, rgba(46, 34, 64, 0.97), rgba(16, 11, 22, 0.96));
+      border: 1px solid rgba(232, 204, 148, 0.65);
+      border-radius: 999px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+      cursor: pointer;
+    }
+    #menu-reopen[hidden] { display: none; }
+    body.menu-collapsed #panel {
+      transform: translateX(105%);
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transition: transform 0.22s ease, opacity 0.22s ease, visibility 0s linear 0.22s;
+    }
+    body.menu-collapsed #capture-praise {
+      left: 50%;
+      max-width: calc(100% - 24px);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #panel,
+      body.menu-collapsed #panel { transition: none; }
     }
     #panel h1 {
       margin: 0;
@@ -113,6 +170,7 @@
     #banner[data-kind="checkmate"] { color: #ffc1c1; border-color: rgba(255, 180, 180, 0.7); }
     #banner[data-kind="stalemate"],
     #banner[data-kind="draw"] { color: #ddd6ee; }
+    #banner[data-kind="teach"] { color: #ffe7b8; border-color: rgba(157, 255, 200, 0.7); }
     #thinking {
       margin: 0;
       font-size: 15px;
@@ -120,6 +178,13 @@
     }
     #thinking[hidden] { display: none; }
     #modes, .actions, #levels { display: flex; flex-direction: column; gap: 6px; }
+    #teach-open {
+      min-height: 48px;
+      font-size: 18px;
+      color: #f3fff6;
+      background: linear-gradient(180deg, #3d6b4f, #234033);
+      border-color: #9dffc8;
+    }
     .actions, #levels { flex-direction: row; }
     #levels { flex-wrap: wrap; }
     #levels button { font-size: 12px; padding: 7px 4px; }
@@ -153,7 +218,8 @@
       text-transform: uppercase;
       color: #c8b48a;
     }
-    #volume-bar {
+    #volume-bar,
+    .vol {
       --fill: 85%;
       flex: 1;
       width: 100%;
@@ -164,7 +230,8 @@
       background: linear-gradient(90deg, #e8cc94 var(--fill), rgba(240, 226, 196, 0.18) var(--fill));
       cursor: pointer;
     }
-    #volume-bar::-webkit-slider-thumb {
+    #volume-bar::-webkit-slider-thumb,
+    .vol::-webkit-slider-thumb {
       appearance: none;
       width: 16px;
       height: 16px;
@@ -173,13 +240,15 @@
       border: 1px solid #e8cc94;
       box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
     }
-    #volume-bar::-moz-range-track {
+    #volume-bar::-moz-range-track,
+    .vol::-moz-range-track {
       height: 8px;
       border: 0;
       border-radius: 999px;
       background: transparent;
     }
-    #volume-bar::-moz-range-thumb {
+    #volume-bar::-moz-range-thumb,
+    .vol::-moz-range-thumb {
       width: 16px;
       height: 16px;
       border-radius: 50%;
@@ -241,7 +310,490 @@
       padding: 8px 12px;
       cursor: pointer;
     }
+    #hud-chip {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      z-index: 5;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 12px 8px 8px;
+      border-radius: 999px;
+      color: #fff1cf;
+      background: linear-gradient(180deg, rgba(46, 34, 64, 0.94), rgba(16, 11, 22, 0.92));
+      border: 1px solid rgba(232, 204, 148, 0.5);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+      font-family: Palatino Linotype, Palatino, Georgia, serif;
+      font-size: 15px;
+    }
+    #hud-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      font-size: 16px;
+      background: #e8cc94;
+      box-shadow: 0 0 0 1px rgba(8, 6, 12, 0.45);
+    }
+    #hud-name { max-width: 10em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #hud-gold {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: #ffe7b8;
+      letter-spacing: 0.04em;
+    }
+    .coin {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 32% 30%, #fff8d6, #e8cc94 46%, #8c6230);
+      box-shadow: 0 0 0 1px #8c6230;
+    }
+    .sheet {
+      position: fixed;
+      left: 50%;
+      top: 46%;
+      transform: translate(-50%, -50%);
+      z-index: 8;
+      width: min(440px, calc(100vw - 28px));
+      max-height: min(78vh, 640px);
+      overflow: auto;
+      box-sizing: border-box;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      overscroll-behavior: contain;
+      border-radius: 14px;
+      color: #f6edd9;
+      background: linear-gradient(180deg, rgba(46, 34, 64, 0.98), rgba(16, 11, 22, 0.97));
+      border: 1px solid rgba(232, 204, 148, 0.5);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+      font-family: Palatino Linotype, Palatino, Georgia, serif;
+    }
+    .sheet[hidden] { display: none; }
+    .sheet h2 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 500;
+      color: #ffe7b8;
+    }
+    .sheet .muted, .sheet .note { margin: 0; color: #c8b48a; font-size: 13px; }
+    .sheet-head, .sheet-row, .shop-card-head, .row-actions, .choice-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .sheet-head { justify-content: space-between; }
+    .sheet button {
+      font-family: inherit;
+      font-size: 14px;
+      color: #f6edd9;
+      background: #2c2340;
+      border: 1px solid rgba(232, 204, 148, 0.42);
+      border-radius: 8px;
+      padding: 7px 10px;
+      cursor: pointer;
+    }
+    .sheet button[aria-pressed="true"] {
+      background: #5a4324;
+      border-color: #e8cc94;
+      color: #fff1cf;
+    }
+    .sheet button:disabled { opacity: 0.4; cursor: default; }
+    .sheet-input, #profile-name {
+      box-sizing: border-box;
+      width: 100%;
+      font: inherit;
+      font-size: 15px;
+      color: #f6edd9;
+      background: #1b1428;
+      border: 1px solid rgba(232, 204, 148, 0.42);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    .choice-row { flex-wrap: wrap; }
+    .choice-row button { min-width: 40px; }
+    #profile-colors button {
+      width: 28px;
+      height: 28px;
+      min-width: 28px;
+      padding: 0;
+      border-radius: 50%;
+    }
+    .sheet-row {
+      padding: 8px;
+      border-radius: 10px;
+      background: rgba(8, 6, 12, 0.4);
+      border: 1px solid rgba(232, 204, 148, 0.22);
+    }
+    .sheet-row.active { border-color: #e8cc94; }
+    .sheet-row .avatar {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+    }
+    .sheet-row-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .sheet-row-body strong { font-weight: 500; }
+    .row-actions { flex-wrap: wrap; justify-content: flex-end; }
+    .shop-card {
+      padding: 10px;
+      border-radius: 10px;
+      background: rgba(8, 6, 12, 0.4);
+      border: 1px solid rgba(232, 204, 148, 0.22);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .shop-card p { margin: 0; font-size: 13px; color: #d9cbb0; }
+    .shop-card .price { color: #ffe7b8; font-size: 13px; }
+    .shop-card-head { justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .shop-card-title { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+    .shop-card .genre {
+      font-size: 11px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #e8cc94;
+    }
+    #shop-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+    #shop-tabs button { flex: 1; padding: 7px 4px; font-size: 13px; }
+    .volume-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .volume-row span {
+      flex: 0 0 auto;
+      min-width: 7.4em;
+      font-size: 13px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #c8b48a;
+    }
+    #gold-toast {
+      position: fixed;
+      left: 50%;
+      top: 22%;
+      transform: translate(-50%, -12px);
+      z-index: 9;
+      padding: 12px 22px;
+      border-radius: 999px;
+      color: #3a2a10;
+      background: linear-gradient(180deg, #fff4c8, #e8cc94);
+      border: 1px solid #8c6230;
+      box-shadow: 0 0 24px rgba(240, 215, 130, 0.55);
+      font-family: Palatino Linotype, Palatino, Georgia, serif;
+      font-size: 20px;
+      letter-spacing: 0.04em;
+      opacity: 0;
+      pointer-events: none;
+    }
+    #gold-toast.show {
+      opacity: 1;
+      transform: translate(-50%, 0);
+      transition: opacity 0.25s ease, transform 0.35s ease;
+    }
+    #gold-toast[hidden] { display: none; }
+    #cp-tracker {
+      position: fixed;
+      top: 62px;
+      left: 14px;
+      z-index: 5;
+      min-width: 168px;
+      padding: 8px 16px 10px;
+      border-radius: 16px;
+      color: #fff1cf;
+      background: linear-gradient(180deg, rgba(46, 34, 64, 0.94), rgba(16, 11, 22, 0.92));
+      border: 1px solid rgba(232, 204, 148, 0.65);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+      font-family: Palatino Linotype, Palatino, Georgia, serif;
+    }
+    #cp-kicker {
+      display: block;
+      font-size: 11px;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: #c8b48a;
+    }
+    #cp-value {
+      display: block;
+      margin-top: 2px;
+      font-size: 32px;
+      line-height: 1;
+      font-weight: 600;
+      color: #ffe7b8;
+    }
+    #cp-pop {
+      position: absolute;
+      right: 14px;
+      top: 8px;
+      font-size: 22px;
+      font-weight: 600;
+      color: #fff6cf;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
+      opacity: 0;
+      pointer-events: none;
+    }
+    #cp-pop.show { animation: cp-rise 1s ease forwards; }
+    @keyframes cp-rise {
+      0% { opacity: 0; transform: translateY(8px); }
+      18% { opacity: 1; }
+      100% { opacity: 0; transform: translateY(-36px); }
+    }
+    #capture-praise {
+      position: fixed;
+      z-index: 6;
+      top: 32%;
+      left: calc((100% - 280px) / 2);
+      margin: 0;
+      padding: 0 8px;
+      max-width: min(640px, calc(100% - 320px));
+      text-align: center;
+      pointer-events: none;
+      user-select: none;
+      opacity: 0;
+      transform: translate(-50%, 0) scale(0.9);
+      font-family: Palatino Linotype, Palatino, Georgia, serif;
+      font-size: 44px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      line-height: 1.05;
+      color: #fff8e4;
+      text-shadow:
+        0 1px 0 #7a4a18,
+        0 0 18px rgba(255, 214, 120, 0.9),
+        0 10px 28px rgba(20, 8, 16, 0.55);
+    }
+    #capture-praise.praise-major { font-size: 50px; }
+    #capture-praise.praise-epic {
+      font-size: 56px;
+      color: #fff4c2;
+    }
+    #capture-praise.show { animation: praise-pop 1.45s cubic-bezier(0.2, 0.8, 0.2, 1) forwards; }
+    @keyframes praise-pop {
+      0% { opacity: 0; transform: translate(-50%, 16px) scale(0.78); }
+      18% { opacity: 1; transform: translate(-50%, 0) scale(1.06); }
+      32% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+      72% { opacity: 1; transform: translate(-50%, -4px) scale(1); }
+      100% { opacity: 0; transform: translate(-50%, -20px) scale(0.96); }
+    }
+    .shop-card .need {
+      margin: 0;
+      font-size: 12px;
+      line-height: 1.35;
+      color: #ffb4b4;
+    }
+    #shop-music .lock-note {
+      margin: 0;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: rgba(232, 204, 148, 0.12);
+      border: 1px solid rgba(232, 204, 148, 0.45);
+      color: #ffe7b8;
+      font-size: 13px;
+      line-height: 1.4;
+    }
+    #shop-sheet {
+      overflow: hidden;
+      max-height: min(78vh, 720px);
+    }
+    #shop-music, #shop-effects, #shop-themes {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex: 1 1 auto;
+      min-height: 0;
+      max-height: min(48vh, 420px);
+      overflow-x: hidden;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior: contain;
+      padding-right: 4px;
+      padding-bottom: 8px;
+    }
+    #shop-music[hidden], #shop-effects[hidden], #shop-themes[hidden], [data-shop-pane][hidden] { display: none; }
+    [data-shop-pane="settings"] {
+      overflow-y: auto;
+      max-height: min(54vh, 460px);
+    }
+    #confirm-sheet { z-index: 10; width: min(360px, calc(100vw - 28px)); }
+    #teach-bar {
+      position: fixed;
+      z-index: 6;
+      left: calc((100% - 280px) / 2);
+      bottom: max(16px, env(safe-area-inset-bottom, 0px));
+      transform: translateX(-50%);
+      width: min(560px, calc(100% - 320px));
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 10px;
+      box-sizing: border-box;
+      padding: 10px 12px;
+      color: #fff1cf;
+      background: linear-gradient(180deg, rgba(46, 34, 64, 0.96), rgba(16, 11, 22, 0.94));
+      border: 1px solid rgba(232, 204, 148, 0.65);
+      border-radius: 16px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+      font-family: Palatino Linotype, Palatino, Georgia, serif;
+    }
+    #teach-bar[hidden] { display: none; }
+    body.menu-collapsed #teach-bar {
+      left: 50%;
+      width: min(560px, calc(100% - 28px));
+    }
+    #teach-copy {
+      flex: 1 1 180px;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    #teach-title { font-size: 18px; line-height: 1.2; color: #ffe7b8; }
+    #teach-goal { font-size: 15px; line-height: 1.3; color: #f6edd9; }
+    #teach-meta {
+      flex: 0 0 auto;
+      font-size: 14px;
+      letter-spacing: 0.04em;
+      color: #e8cc94;
+      background: rgba(8, 6, 12, 0.45);
+      border-radius: 999px;
+      padding: 8px 12px;
+    }
+    #teach-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    #teach-bar button {
+      min-height: 44px;
+      min-width: 76px;
+      padding: 8px 14px;
+      font-family: inherit;
+      font-size: 16px;
+      line-height: 1;
+      color: #fff8e8;
+      background: #3a2a55;
+      border: 1px solid rgba(232, 204, 148, 0.7);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    #teach-sheet, #teach-builder-sheet {
+      width: min(560px, calc(100vw - 28px));
+      max-height: 86vh;
+      overflow-y: auto;
+    }
+    #teach-builder-sheet { z-index: 9; width: min(580px, calc(100vw - 16px)); }
+    #teach-sheet h2, #teach-builder-sheet h2 { font-size: 18px; }
+    .teach-section { font-size: 16px; }
+    #teach-stages, #teach-odds, .teach-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    #teach-drills, #teach-arcade, #teach-custom-list, #builder-saved, .teach-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    #teach-custom-list[hidden], #builder-saved[hidden] { display: none; }
+    .teach-launch-row {
+      display: flex;
+      gap: 8px;
+      align-items: stretch;
+    }
+    .teach-launch-row .teach-big-btn { flex: 1 1 auto; }
+    #teach-kid-mode {
+      flex: 0 0 132px;
+      min-height: 64px;
+      font-size: 15px;
+    }
+    #builder-palette { display: flex; flex-direction: column; gap: 8px; }
+    #builder-palette button[data-side="w"] {
+      background: #f3ecdf;
+      color: #2a2118;
+      font-size: 22px;
+      min-width: 44px;
+      min-height: 44px;
+      padding: 4px 8px;
+    }
+    #builder-palette button[data-side="b"] {
+      background: #16111f;
+      color: #f6edd9;
+      font-size: 22px;
+      min-width: 44px;
+      min-height: 44px;
+      padding: 4px 8px;
+    }
+    #builder-palette button[aria-pressed="true"],
+    #builder-goals button[aria-pressed="true"],
+    #builder-turn button[aria-pressed="true"],
+    #builder-opponents button[aria-pressed="true"] {
+      box-shadow: 0 0 0 2px #9dffc8;
+      border-color: #9dffc8;
+    }
+    #builder-board {
+      display: grid;
+      grid-template-columns: 18px repeat(8, minmax(0, 1fr));
+      gap: 2px;
+      width: min(100%, 336px);
+      margin: 0 auto;
+    }
+    #builder-board .builder-sq {
+      width: 100%;
+      aspect-ratio: 1;
+      min-height: 28px;
+      padding: 0;
+      font-size: clamp(14px, 2.4vw, 22px);
+      line-height: 1;
+      border-radius: 4px;
+    }
+    #builder-board .builder-sq.light { background: #f0e2c4; }
+    #builder-board .builder-sq.dark { background: #7a5a3a; }
+    #builder-board .builder-sq.piece-w { color: #fffdf6; text-shadow: 0 1px 0 #2a2118; }
+    #builder-board .builder-sq.piece-b { color: #140e18; text-shadow: 0 0 1px #f6edd9; }
+    .builder-label {
+      display: grid;
+      place-items: center;
+      font-size: 11px;
+      color: #c8b48a;
+    }
+    #builder-name, #builder-survive {
+      min-height: 44px;
+    }
+    #builder-survive-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    #builder-survive-wrap[hidden] { display: none; }
+    #builder-survive { width: 88px; }
+    #builder-note:empty { display: none; }
+    .teach-big-btn, .teach-card {
+      min-height: 64px;
+      width: 100%;
+      text-align: left;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 4px;
+      padding: 10px 12px;
+    }
+    .teach-big-btn strong, .teach-card strong { font-size: 16px; font-weight: 600; color: #ffe7b8; }
+    .teach-big-btn span, .teach-card span { font-size: 13px; line-height: 1.3; color: #d9cbb0; }
+    #teach-all-toggle { min-height: 44px; width: 100%; }
     @media (max-width: 760px) {
+      #shop-sheet {
+        top: 50%;
+        width: min(440px, calc(100vw - 16px));
+        max-height: min(88vh, 780px);
+      }
+      #shop-music, #shop-effects, #shop-themes, [data-shop-pane="settings"] {
+        max-height: min(52vh, 460px);
+      }
       #panel {
         top: auto;
         bottom: 0;
@@ -251,7 +803,39 @@
         border-left: 0;
         border-top: 1px solid rgba(232, 204, 148, 0.5);
       }
+      body.menu-collapsed #panel { transform: translateY(110%); }
       #moves { max-height: 16vh; }
+      #hud-chip { top: 8px; left: 8px; }
+      #cp-tracker { top: 56px; left: 8px; }
+      #capture-praise {
+        top: 18%;
+        left: 50%;
+        max-width: calc(100% - 24px);
+        font-size: 34px;
+      }
+      #capture-praise.praise-major { font-size: 38px; }
+      #capture-praise.praise-epic { font-size: 42px; }
+      #teach-bar {
+        left: 8px;
+        right: 8px;
+        bottom: auto;
+        top: 118px;
+        transform: none;
+        width: auto;
+      }
+      body.menu-collapsed #teach-bar {
+        left: 8px;
+        width: auto;
+      }
+      #teach-sheet, #teach-builder-sheet {
+        top: 46%;
+        width: min(560px, calc(100vw - 16px));
+        max-height: 86vh;
+      }
+      .teach-launch-row { flex-direction: column; }
+      #teach-kid-mode { width: 100%; flex-basis: auto; }
+      #teach-goal { font-size: 14px; }
+      #teach-stages, #teach-odds { grid-template-columns: 1fr 1fr; }
     }
   </style>
   <script>
@@ -286,8 +870,37 @@
     <p id="load-label">Lighting the hall</p>
   </div>
   <p id="status-line">Unicorns to move</p>
+  <div id="hud-chip" aria-live="polite">
+    <span id="hud-mark" aria-hidden="true">🦄</span>
+    <span id="hud-name">Player</span>
+    <span id="hud-gold" title="Golden points"><span class="coin" aria-hidden="true"></span><span id="hud-gold-n">0</span></span>
+  </div>
+  <div id="cp-tracker" aria-live="polite">
+    <span id="cp-kicker">Chess Points</span>
+    <strong id="cp-value">0</strong>
+    <span id="cp-pop" aria-hidden="true"></span>
+  </div>
+  <p id="capture-praise" aria-live="polite"></p>
+  <div id="teach-bar" hidden>
+    <div id="teach-copy">
+      <strong id="teach-title">Learn</strong>
+      <span id="teach-goal">Big moves and friendly play.</span>
+    </div>
+    <span id="teach-meta">Move 0</span>
+    <div id="teach-actions">
+      <button type="button" id="teach-undo">Undo</button>
+      <button type="button" id="teach-restart">Restart</button>
+      <button type="button" id="teach-menu">Learn</button>
+    </div>
+  </div>
+  <button type="button" id="menu-reopen" hidden aria-controls="panel" aria-expanded="false">Menu</button>
   <aside id="panel">
-    <h1>Unicorns <span>vs Dragons</span></h1>
+    <div id="panel-head">
+      <h1>Unicorns <span>vs Dragons</span></h1>
+      <button type="button" id="panel-min" aria-controls="panel" aria-expanded="true" title="Minimize">
+        <span aria-hidden="true">▾</span> Minimize
+      </button>
+    </div>
     <p id="turn-line" aria-live="polite">Unicorns to move</p>
     <p id="banner" hidden aria-live="assertive"></p>
     <p id="thinking" hidden>Thinking...</p>
@@ -295,8 +908,11 @@
       <button type="button" data-mode="unicorns" aria-pressed="true">Play as Unicorns</button>
       <button type="button" data-mode="dragons" aria-pressed="false">Play as Dragons</button>
       <button type="button" data-mode="two" aria-pressed="false">2-player</button>
+      <button type="button" data-mode="online" aria-pressed="false">Play online</button>
       <button type="button" id="wild" aria-pressed="false">Wild chess</button>
+      <button type="button" id="teach-open" aria-pressed="false">Learn</button>
     </div>
+    <div id="online" hidden></div>
     <div id="levels" role="group" aria-label="Difficulty">
       <button type="button" data-level="very-easy">Very easy</button>
       <button type="button" data-level="easy">Easy</button>
@@ -309,12 +925,11 @@
     </div>
     <div class="actions">
       <button type="button" id="mute" aria-pressed="false">Sound</button>
-      <button type="button" id="music-fun" aria-pressed="false">Fun</button>
-      <button type="button" id="music-calm" aria-pressed="false">Relaxing</button>
+      <button type="button" id="music-toggle" aria-pressed="false">Music</button>
     </div>
-    <div id="volume-row">
-      <span id="volume-label">Volume 85</span>
-      <input id="volume-bar" type="range" min="0" max="100" step="1" value="85" aria-label="Volume">
+    <div class="actions">
+      <button type="button" id="profile-open" aria-pressed="false">Profile</button>
+      <button type="button" id="shop-open" aria-pressed="false">Shop</button>
     </div>
     <div class="actions">
       <button type="button" id="reset-view">Reset view</button>
@@ -332,6 +947,158 @@
       <button type="button" data-piece="n">Knight</button>
     </div>
   </div>
+  <div id="profile-sheet" class="sheet" hidden>
+    <div class="sheet-head">
+      <h2>Profiles</h2>
+      <button type="button" id="profile-close">Close</button>
+    </div>
+    <p class="muted">A profile keeps your name, colour, and golden points on this device.</p>
+    <div id="profile-list"></div>
+    <h2>New profile</h2>
+    <input id="profile-name" type="text" maxlength="20" placeholder="Name" aria-label="New profile name">
+    <div id="profile-avatars" class="choice-row" role="group" aria-label="Avatar"></div>
+    <div id="profile-colors" class="choice-row" role="group" aria-label="Colour"></div>
+    <button type="button" id="profile-create">Create profile</button>
+  </div>
+  <div id="shop-sheet" class="sheet" hidden>
+    <div class="sheet-head">
+      <h2>Shop</h2>
+      <button type="button" id="shop-close">Close</button>
+    </div>
+    <p class="muted">Chess Points: <strong id="shop-cp">0</strong>. Songs, effects, and board themes last for this game, then reset.</p>
+    <p class="muted">Golden points stay on your profile (<span id="shop-gold">0</span>). Win a game to earn 1.</p>
+    <p id="shop-note" class="note" hidden></p>
+    <div id="shop-tabs">
+      <button type="button" data-shop-tab="music" aria-pressed="true">Music</button>
+      <button type="button" data-shop-tab="effects">Effects</button>
+      <button type="button" data-shop-tab="themes">Themes</button>
+      <button type="button" data-shop-tab="settings">Settings</button>
+    </div>
+    <div data-shop-pane="music" id="shop-music"></div>
+    <div data-shop-pane="effects" id="shop-effects" hidden></div>
+    <div data-shop-pane="themes" id="shop-themes" hidden></div>
+    <div data-shop-pane="settings" hidden>
+      <div class="volume-row">
+        <span id="volume-label">Volume 85</span>
+        <input id="volume-bar" class="vol" type="range" min="0" max="100" step="1" value="85" aria-label="Volume">
+      </div>
+      <div class="volume-row">
+        <span id="music-volume-label">Music 100</span>
+        <input id="music-volume-bar" class="vol" type="range" min="0" max="100" step="1" value="100" aria-label="Music volume">
+      </div>
+      <div class="volume-row">
+        <span id="effects-volume-label">Effects 100</span>
+        <input id="effects-volume-bar" class="vol" type="range" min="0" max="100" step="1" value="100" aria-label="Effects volume">
+      </div>
+    </div>
+  </div>
+  <div id="teach-sheet" class="sheet" hidden>
+    <div class="sheet-head">
+      <h2>Learn Chess</h2>
+      <button type="button" id="teach-close">Close</button>
+    </div>
+    <p class="muted">Big moves and friendly play for beginners.</p>
+    <button type="button" class="teach-big-btn" data-teach-start="pawn-wars">
+      <strong>Pawn Wars</strong>
+      <span>Pawns only, 1 step forward, reach the far side!</span>
+    </button>
+    <h2 class="teach-section">Step-by-Step Unlock</h2>
+    <button type="button" id="teach-all-toggle" aria-pressed="false">Parent: Unlock all stages</button>
+    <div id="teach-stages"></div>
+    <h2 class="teach-section">Single-Piece Drills</h2>
+    <div id="teach-drills"></div>
+    <h2 class="teach-section">Friendly Match</h2>
+    <div id="teach-odds"></div>
+    <h2 class="teach-section">Short Session</h2>
+    <div id="teach-arcade"></div>
+    <h2 class="teach-section">Family</h2>
+    <div class="teach-launch-row">
+      <button type="button" class="teach-big-btn" id="teach-family-start">
+        <strong>Family Pass-and-Play</strong>
+        <span id="teach-family-blurb">Take turns! Kid Mode ON (easy rules + hints)</span>
+      </button>
+      <button type="button" id="teach-kid-mode" aria-pressed="true">Kid Mode ON</button>
+    </div>
+    <h2 class="teach-section">Your Drills</h2>
+    <button type="button" class="teach-big-btn" id="teach-builder-open">
+      <strong>Setup Builder</strong>
+      <span>Place pieces, pick a goal, and save a drill.</span>
+    </button>
+    <div id="teach-custom-list"></div>
+  </div>
+  <div id="teach-builder-sheet" class="sheet" hidden>
+    <div class="sheet-head">
+      <h2>Setup Builder</h2>
+      <div class="row-actions">
+        <button type="button" id="teach-builder-back">Back</button>
+        <button type="button" id="teach-builder-close">Close</button>
+      </div>
+    </div>
+    <p class="muted">Tap a piece, then tap the board. Erase clears a square.</p>
+    <div id="builder-palette">
+      <div class="choice-row" aria-label="Unicorn pieces">
+        <button type="button" data-builder-tool="K" data-side="w" aria-pressed="false">♔</button>
+        <button type="button" data-builder-tool="Q" data-side="w" aria-pressed="false">♕</button>
+        <button type="button" data-builder-tool="R" data-side="w" aria-pressed="false">♖</button>
+        <button type="button" data-builder-tool="B" data-side="w" aria-pressed="false">♗</button>
+        <button type="button" data-builder-tool="N" data-side="w" aria-pressed="false">♘</button>
+        <button type="button" data-builder-tool="P" data-side="w" aria-pressed="true">♙</button>
+      </div>
+      <div class="choice-row" aria-label="Dragon pieces">
+        <button type="button" data-builder-tool="k" data-side="b" aria-pressed="false">♚</button>
+        <button type="button" data-builder-tool="q" data-side="b" aria-pressed="false">♛</button>
+        <button type="button" data-builder-tool="r" data-side="b" aria-pressed="false">♜</button>
+        <button type="button" data-builder-tool="b" data-side="b" aria-pressed="false">♝</button>
+        <button type="button" data-builder-tool="n" data-side="b" aria-pressed="false">♞</button>
+        <button type="button" data-builder-tool="p" data-side="b" aria-pressed="false">♟</button>
+        <button type="button" id="builder-erase" data-builder-tool="erase" aria-pressed="false">Erase</button>
+      </div>
+    </div>
+    <div id="builder-board" aria-label="Setup board"></div>
+    <div class="choice-row">
+      <button type="button" id="builder-clear">Clear Board</button>
+      <button type="button" id="builder-starter">Starter Setup</button>
+      <button type="button" id="builder-pawns">Pawn Wars Setup</button>
+    </div>
+    <p class="muted">Side to move</p>
+    <div class="choice-row" id="builder-turn">
+      <button type="button" data-builder-turn="w" aria-pressed="true">Unicorns</button>
+      <button type="button" data-builder-turn="b" aria-pressed="false">Dragons</button>
+    </div>
+    <p class="muted">Goal</p>
+    <div class="choice-row" id="builder-goals">
+      <button type="button" data-builder-goal="king" aria-pressed="true">Capture King</button>
+      <button type="button" data-builder-goal="promote" aria-pressed="false">Promote Pawn</button>
+      <button type="button" data-builder-goal="capture-all" aria-pressed="false">Capture All</button>
+      <button type="button" data-builder-goal="survive" aria-pressed="false">Survive N Moves</button>
+    </div>
+    <label id="builder-survive-wrap" hidden>
+      <span>Moves</span>
+      <input id="builder-survive" class="sheet-input" type="number" min="3" max="15" value="8" aria-label="Moves to survive">
+    </label>
+    <p class="muted">Who plays</p>
+    <div class="choice-row" id="builder-opponents">
+      <button type="button" data-builder-opponent="ai" aria-pressed="true">Friendly AI</button>
+      <button type="button" data-builder-opponent="solo" aria-pressed="false">Solo (No AI)</button>
+      <button type="button" data-builder-opponent="two" aria-pressed="false">2-Player</button>
+    </div>
+    <input id="builder-name" class="sheet-input" type="text" maxlength="30" placeholder="Drill name" aria-label="Drill name">
+    <div class="choice-row">
+      <button type="button" id="builder-save">Save Drill</button>
+      <button type="button" id="builder-play">Play Now</button>
+    </div>
+    <p id="builder-note" class="note" role="status"></p>
+    <h2 class="teach-section">Saved drills</h2>
+    <div id="builder-saved"></div>
+  </div>
+  <div id="confirm-sheet" class="sheet" hidden>
+    <p id="confirm-text">Delete this profile?</p>
+    <div class="actions">
+      <button type="button" id="confirm-no">Cancel</button>
+      <button type="button" id="confirm-yes">Delete</button>
+    </div>
+  </div>
+  <div id="gold-toast" hidden>+1 golden point</div>
   <script type="module" src="/src/main.js"></script>
   <script type="module">
     // This preview fetches the game but will not run those files as modules.

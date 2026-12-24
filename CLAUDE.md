@@ -10,3 +10,5 @@ nothing.
 Genex serves three.js r185 from its own copy at `/vendor/`; the page's import map names it
 (`three`, `three/addons/`, `three/webgpu`, `three/tsl`) for a game that wants it. Every file here
 is the game's to change.
+
+@AGENTS.md
